@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"syscall"
 
@@ -53,9 +54,23 @@ func RunHelper(ctx context.Context, configPath string, c *Config) error {
 		return err
 	}
 	defer l.Close()
-	os.Chmod(c.HelperSocket, 0o660)
+	// Only root and the raynodes group may reach the socket. systemd's
+	// RuntimeDirectory is root:root, so set the directory group here too;
+	// fail closed if permissions cannot be applied.
+	if err := os.Chmod(c.HelperSocket, 0o660); err != nil {
+		return err
+	}
 	if gid >= 0 {
-		os.Chown(c.HelperSocket, 0, gid)
+		dir := filepath.Dir(c.HelperSocket)
+		if err := os.Chown(c.HelperSocket, 0, gid); err != nil {
+			return err
+		}
+		if err := os.Chown(dir, 0, gid); err != nil {
+			return err
+		}
+		if err := os.Chmod(dir, 0o750); err != nil {
+			return err
+		}
 	}
 	go func() { <-ctx.Done(); l.Close() }()
 	ex := &ops.Executor{Policy: c.Policy, Log: c.Logger, Privileged: os.Geteuid() == 0, ReleaseRepo: ReleaseRepo, ReleasePubKey: ReleasePubKey}

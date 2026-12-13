@@ -56,7 +56,7 @@ fetch_verified() {
   local name="$1" dest="$2"
   if [ -n "${RAYNODES_RELEASE_PUBKEY_FILE:-}" ]; then RELEASE_PUBKEY="$(cat "$RAYNODES_RELEASE_PUBKEY_FILE")"; fi
   [ "$RELEASE_PUBKEY" != "__RAYNODES_RELEASE_PUBKEY__" ] || die "this installer has no release key embedded; refusing to install unsigned software"
-  local tmp; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
+  local tmp; tmp="$(mktemp -d)"; trap "rm -rf '$tmp'; trap - RETURN" RETURN
   printf '%s\n' "$RELEASE_PUBKEY" > "$tmp/release.pub"
   get SHA256SUMS "$tmp/SHA256SUMS"
   get SHA256SUMS.sig "$tmp/SHA256SUMS.sig"
@@ -136,25 +136,33 @@ TXT
 
 install_node() {
   if [ -z "${CONTROLLER_URL:-}" ]; then
-    read -rp "Controller URL (e.g. https://nodes.example.com): " CONTROLLER_URL
-    [[ "$CONTROLLER_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "must be https://hostname"
+    read -rp "Controller URL (e.g. https://nodes.example.com, or http://127.0.0.1:8443 on the host itself): " CONTROLLER_URL
+    # Plain http only to this machine; the inner TLS layer still encrypts and pins.
+    [[ "$CONTROLLER_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ || "$CONTROLLER_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]] || die "must be https://hostname (or http://127.0.0.1:PORT on the controller host)"
     say "Enter the controller CA fingerprint (Dashboard > Security, or shown at Host install):"
     read -rp "Fingerprint: " CA_FP
   fi
-  local norm; norm="$(echo "$CA_FP" | tr -d ':- ' | tr 'a-f' 'A-F')"
+  local norm; norm="$(echo "$CA_FP" | tr -d ' :-' | tr 'a-f' 'A-F')"
   [[ "$norm" =~ ^[0-9A-F]{64}$ ]] || die "fingerprint must be the full 64-hex-digit SHA-256 value"
   id raynodes >/dev/null 2>&1 || useradd --system --home-dir "$STATE" --shell /usr/sbin/nologin raynodes
   install -d -m 0700 -o raynodes -g raynodes "$STATE"
   install -d -m 0750 -o root -g raynodes "$ETC"
   fetch_verified "raynodes-agent-linux-$ARCH" "$BIN/raynodes-agent"
+  configure_policy
   cat > "$ETC/agent.json" <<JSON
 {
   "controller_url": "$CONTROLLER_URL",
   "ca_fingerprint": "$CA_FP",
   "state_dir": "$STATE",
+  "helper_socket": "/run/raynodes/helper.sock",
   "metrics_interval_seconds": 15,
   "bandwidth_limit_bytes_per_sec": 0,
-  "policy": { "allow_terminal": false, "allow_docker": false, "allow_files": false, "allow_packages": false, "allow_network": false, "allow_power": false }
+  "policy": {
+    "allow_terminal": $P_TERM, "terminal_user": "$P_TERM_USER",
+    "allow_files": $P_FILES, "file_roots": [$P_ROOTS],
+    "allow_docker": $P_DOCKER, "allow_packages": $P_PKG,
+    "allow_admin": $P_ADMIN, "allow_network": $P_NET, "network_allow": [$P_NETALLOW]
+  }
 }
 JSON
   chown root:raynodes "$ETC/agent.json"; chmod 0640 "$ETC/agent.json"   # agent can read, only root can change
