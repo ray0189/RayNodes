@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"github.com/raynodes/raynodes/controller/notify"
 	"io"
 	"net/http"
 	"regexp"
@@ -64,18 +65,7 @@ func (s *Server) handleTestWebhook(w http.ResponseWriter, r *http.Request, rc *r
 }
 
 func (s *Server) notifyRaw(event, msg string) {
-	hook := s.Store.Setting("webhook_url", "")
-	if hook == "" {
-		return
-	}
-	body, _ := json.Marshal(map[string]string{"event": event, "message": msg, "text": msg, "content": msg})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, "POST", hook, strings.NewReader(string(body)))
-	req.Header.Set("Content-Type", "application/json")
-	if resp, err := http.DefaultClient.Do(req); err == nil {
-		resp.Body.Close()
-	}
+	s.emit(notify.Event{Kind: event, Title: msg, Message: msg})
 }
 
 // checkUpdates reads the latest GitHub release tag (informational only;
@@ -99,8 +89,14 @@ func (s *Server) checkUpdates() {
 	}
 	if resp.StatusCode == 200 && json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&rel) == nil {
 		s.latestMu.Lock()
+		changed := s.latest != rel.Tag
 		s.latest = rel.Tag
 		s.latestMu.Unlock()
+		if changed && rel.Tag != "" && rel.Tag != Version && rel.Tag != "v"+Version && s.Store.Setting("notified_release", "") != rel.Tag {
+			_ = s.Store.SetSetting("notified_release", rel.Tag)
+			s.emit(notify.Event{Kind: "update.available", Title: "RayNodes " + clip(rel.Tag, 30) + " is available",
+				Message: "A new signed release is available. Update with install.sh (option 3)."})
+		}
 	}
 }
 

@@ -81,6 +81,18 @@ var migrations = []string{
 		node_id TEXT NOT NULL DEFAULT '',
 		used_ip TEXT NOT NULL DEFAULT ''
 	);`,
+	// 4: Cloudflare resources RayNodes created (so it only ever removes its own).
+	`CREATE TABLE cf_managed(
+		id INTEGER PRIMARY KEY,
+		kind TEXT NOT NULL,
+		account_id TEXT NOT NULL,
+		tunnel_id TEXT NOT NULL,
+		zone_id TEXT NOT NULL DEFAULT '',
+		record_id TEXT NOT NULL DEFAULT '',
+		hostname TEXT NOT NULL,
+		service TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL
+	);`,
 }
 
 func Open(path string) (*Store, error) {

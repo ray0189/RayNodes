@@ -53,8 +53,22 @@ export function DevicesPage() {
   const [adding, setAdding] = useState(false)
   const [sel, setSel] = useState<string | null>(null)
   const node = nodes?.find(n => n.id === sel)
+  const [u] = usePoll<{ latest: string }>('/api/updates', 0)
+  const act = useAction(), confirm = useConfirm()
+  const latest = u?.latest?.replace(/^v/, '')
+  const stale = (nodes ?? []).filter(n => n.online && latest && (n.hello?.agent_version ?? '').replace(/^v/, '') !== latest)
+  const [res, setRes] = useState<{ hostname: string; from: string; result: string }[] | null>(null)
+  const updateAll = async () => {
+    const c = await confirm('Update agents', <>Install signed release <b>{u!.latest}</b> on {stale.length} device{stale.length > 1 ? 's' : ''} ({stale.map(n => n.hostname).join(', ')})? Each device verifies the signature and rolls back if the new agent fails to start.</>, true)
+    if (c) await act(async () => setRes(await api('POST', '/api/nodes/update-agents', { version: u!.latest, ...c })))
+  }
   return <>
-    <div className="row"><h2>Devices</h2>{me.role === 'admin' && <button className="primary" onClick={() => setAdding(true)}>Add Device</button>}</div>
+    <div className="row"><h2>Devices</h2><span>
+      {me.role === 'admin' && stale.length > 0 && <button onClick={updateAll}>Update {stale.length} agent{stale.length > 1 ? 's' : ''} to {u!.latest}</button>}{' '}
+      {me.role === 'admin' && <button className="primary" onClick={() => setAdding(true)}>Add Device</button>}</span></div>
+    {res && <Modal title="Agent updates" onClose={() => { setRes(null); reload() }}>
+      {!res.length ? <Empty>Everything was already up to date.</Empty> : <table><tbody>{res.map(r => <tr key={r.hostname}><td>{r.hostname}</td><td className="small">{r.from} → {u?.latest}</td><td className={r.result === 'updated' ? 'ok' : 'err'}>{r.result}</td></tr>)}</tbody></table>}
+    </Modal>}
     {nodes && <NodeTable nodes={nodes} onSelect={n => setSel(n.id)} />}
     {adding && <AddDevice onClose={() => { setAdding(false); reload() }} />}
     {node && <NodeDetail node={node} onClose={() => { setSel(null); reload() }} />}
@@ -226,12 +240,31 @@ function Processes({ node }: { node: Node }) {
 }
 
 type Disk = { device: string; mount: string; fstype: string; total: number; used: number; free: number }
+type Smart = { device: string; model: string; serial: string; capacity_bytes: number; passed: boolean | null; temp_c: number | null; power_on_hours: number | null
+  reallocated?: number; pending?: number; uncorrectable?: number; percent_used?: number; media_errors?: number; critical_warning?: number; error?: string }
+function smartVerdict(x: Smart): [string, string] {
+  if (x.error) return ['unknown', x.error]
+  const bad = x.passed === false || (x.critical_warning ?? 0) > 0 || (x.media_errors ?? 0) > 0 || (x.uncorrectable ?? 0) > 0 || (x.pending ?? 0) > 0
+  const warn = (x.reallocated ?? 0) > 0 || (x.percent_used ?? 0) >= 80 || (x.temp_c ?? 0) >= 60
+  return bad ? ['err', 'Failing'] : warn ? ['warn-text', 'Watch'] : x.passed === null ? ['muted', 'No data'] : ['ok', 'Healthy']
+}
 function Disks({ node }: { node: Node }) {
-  const [d, setD] = useState<Disk[] | null>(null), act = useAction()
-  if (!d) { act(async () => setD(await op<Disk[]>(node.id, 'disk.info'))); return <Empty>Loading…</Empty> }
-  return <table><thead><tr><th>Mount</th><th>Device</th><th>FS</th><th>Used</th><th>Free</th><th>Total</th></tr></thead><tbody>
-    {d.map(x => <tr key={x.mount}><td className="mono">{x.mount}</td><td className="mono small">{x.device}</td><td>{x.fstype}</td><td>{pct(x.used, x.total).toFixed(0)}%<Bar v={pct(x.used, x.total)} /></td><td>{fmtBytes(x.free)}</td><td>{fmtBytes(x.total)}</td></tr>)}
-  </tbody></table>
+  const [d, setD] = useState<Disk[] | null>(null), [sm, setSm] = useState<{ available: boolean; disks: Smart[] } | null>(null), act = useAction()
+  if (!d) { act(async () => { setD((await op<Disk[] | null>(node.id, 'disk.info')) ?? []); setSm(await op(node.id, 'disk.smart').catch(() => null) as typeof sm) }); return <Empty>Loading…</Empty> }
+  return <>
+    <table><thead><tr><th>Mount</th><th>Device</th><th>FS</th><th>Used</th><th>Free</th><th>Total</th></tr></thead><tbody>
+      {d.map(x => <tr key={x.mount}><td className="mono">{x.mount}</td><td className="mono small">{x.device}</td><td>{x.fstype}</td><td>{pct(x.used, x.total).toFixed(0)}%<Bar v={pct(x.used, x.total)} /></td><td>{fmtBytes(x.free)}</td><td>{fmtBytes(x.total)}</td></tr>)}
+    </tbody></table>
+    <h3>Drive health (S.M.A.R.T.)</h3>
+    {!sm ? <Empty>Drive health unavailable (agent too old or helper not running).</Empty> : !sm.available ? <Empty>Install <code>smartmontools</code> on this device to see drive health.</Empty> : !sm.disks.length ? <Empty>No SMART-capable drives found (common on VMs).</Empty> :
+      <table><thead><tr><th>Drive</th><th>Health</th><th>Temp</th><th>Powered on</th><th>Wear / errors</th></tr></thead><tbody>
+        {sm.disks.map(x => { const [cls, txt] = smartVerdict(x); return <tr key={x.device}>
+          <td><span className="mono small">{x.device}</span> {x.model}<div className="muted small">{x.capacity_bytes ? fmtBytes(x.capacity_bytes) : ''} {x.serial}</div></td>
+          <td className={cls}>● {txt}</td><td>{x.temp_c != null ? `${x.temp_c}°C` : '—'}</td>
+          <td>{x.power_on_hours != null ? `${Math.round(x.power_on_hours / 24)} days` : '—'}</td>
+          <td className="small">{x.percent_used != null ? `${x.percent_used}% used · ${x.media_errors} media errors` : x.reallocated != null ? `${x.reallocated} reallocated · ${x.pending ?? 0} pending · ${x.uncorrectable ?? 0} uncorrectable` : '—'}</td></tr> })}
+      </tbody></table>}
+  </>
 }
 
 type Pkg = { name: string; version: string; from: string; suite: string; security: boolean }

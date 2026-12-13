@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, type Node } from '../api'
 import { Empty, fmtTime, useAction, useMe, usePoll } from '../ui'
+import { NotifyChannels } from './Notify'
 
 type Alert = { id: number; rule_id: number; node_id: string; opened_at: number; resolved_at: number | null; message: string }
 type Rule = { id: number; name: string; kind: string; threshold: number; duration_sec: number; node_id: string; enabled: boolean }
@@ -18,6 +19,7 @@ export function AlertsPage() {
       {alerts.map(a => <tr key={a.id}><td>{host(a.node_id)}</td><td className={a.resolved_at ? '' : 'err'}>{a.message}</td><td className="small">{fmtTime(a.opened_at)}</td><td className="small">{fmtTime(a.resolved_at)}</td></tr>)}
     </tbody></table>}
     <Rules editable={me.role === 'admin'} host={host} nodes={nodes ?? []} />
+    {me.role === 'admin' && <NotifyChannels />}
   </>
 }
 
@@ -39,6 +41,6 @@ function Rules({ editable, host, nodes }: { editable: boolean; host: (id: string
       <select value={n.node_id} onChange={e => setN({ ...n, node_id: e.target.value })}><option value="*">All devices</option>{nodes.map(x => <option key={x.id} value={x.id}>{x.hostname}</option>)}</select>
       <button className="primary" onClick={() => save(n)}>Add rule</button>
     </div>}
-    <p className="muted small">Notifications go to the webhook configured in Settings (Slack, Discord and generic JSON receivers are supported).</p>
+    <p className="muted small">Alerts are sent to the notification channels below.</p>
   </section>
 }

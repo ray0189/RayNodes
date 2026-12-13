@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Component, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { api, ApiError, setCsrf, type Me } from './api'
 import { ConfirmProvider, MeCtx, ToastProvider } from './ui'
 import { DevicesPage, OverviewPage } from './pages/Devices'
@@ -31,10 +31,10 @@ export default function App() {
         <nav>{nav.map(([id, label]) => <button key={id} className={`nav ${page === id ? 'active' : ''}`} onClick={() => setPage(id)}>{label}</button>)}</nav>
         <div className="who">{me.username} · {me.role}{!me.totp && !me.passkeys && <span className="warn-text">No 2FA — enable it in Security</span>}<button className="link" onClick={async () => { await api('POST', '/api/logout'); setMe(null) }}>Sign out</button></div>
       </aside>
-      <main>{{
+      <main><PageBoundary key={page}>{{
         overview: <OverviewPage go={p => setPage(p as Page)} />, devices: <DevicesPage />, terminal: <TerminalPage />, docker: <DockerPage />, files: <FilesPage />,
         services: <ServicesPage />, networking: <NetworkingPage />, automation: <AutomationPage />, alerts: <AlertsPage />, security: <SecurityPage refreshMe={refreshMe} />, settings: <SettingsPage />,
-      }[page]}</main>
+      }[page]}</PageBoundary></main>
     </div>
   </ConfirmProvider></ToastProvider></MeCtx.Provider>
 }
@@ -68,4 +68,14 @@ function Login({ onLogin }: { onLogin: () => void }) {
     <button className="primary">Sign in</button>
     {!need2fa && "parseRequestOptionsFromJSON" in (window.PublicKeyCredential ?? {}) && <button type="button" onClick={passkey}>Sign in with a passkey</button>}
   </form>
+}
+
+class PageBoundary extends Component<{ children: ReactNode }, { err: Error | null }> {
+  state = { err: null as Error | null }
+  static getDerivedStateFromError(err: Error) { return { err } }
+  render() {
+    if (!this.state.err) return this.props.children
+    return <div className="panel"><h3>This page hit an error</h3><p className="err mono small">{this.state.err.message}</p>
+      <button onClick={() => this.setState({ err: null })}>Try again</button></div>
+  }
 }

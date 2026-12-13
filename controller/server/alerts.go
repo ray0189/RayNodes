@@ -1,15 +1,14 @@
 package server
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
 	"time"
 
+	"github.com/raynodes/raynodes/controller/notify"
 	"github.com/raynodes/raynodes/controller/store"
 )
 
@@ -137,28 +136,13 @@ func (s *Server) condition(r store.AlertRule, n *store.Node) (bool, string, bool
 	return v >= r.Threshold, fmt.Sprintf("%.0f%s ≥ %.0f%s", v, unit, r.Threshold, unit), true
 }
 
-// notify posts to the configured webhook. Compatible with Slack ("text") and
-// Discord ("content") incoming webhooks as well as generic receivers.
 func (s *Server) notify(event string, r store.AlertRule, n *store.Node, msg string) {
-	hook := s.Store.Setting("webhook_url", "")
-	if hook == "" {
-		return
+	sev := alertSeverity(r)
+	title := r.Name + " on " + n.Hostname
+	if event == "alert.resolved" {
+		sev, title = "info", "Resolved: "+title
 	}
-	body, _ := json.Marshal(map[string]any{"event": event, "rule": r.Name, "node_id": n.ID, "hostname": n.Hostname, "message": msg,
-		"at": s.now().UTC().Format(time.RFC3339), "text": "RayNodes: " + msg, "content": "RayNodes: " + msg})
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, "POST", hook, bytes.NewReader(body))
-	if err != nil {
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		s.log.Warn("webhook failed", "err", err)
-		return
-	}
-	resp.Body.Close()
+	s.emit(notify.Event{Kind: event, Title: title, Message: msg, NodeID: n.ID, Hostname: n.Hostname, Severity: sev})
 }
 
 func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request, rc *reqCtx) {

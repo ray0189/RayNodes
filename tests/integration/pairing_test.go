@@ -31,11 +31,13 @@ const adminPW = "correct horse battery staple"
 var fastArgon = auth.Params{Memory: 1024, Time: 1, Threads: 1}
 
 type env struct {
-	t    *testing.T
-	srv  *server.Server
-	ts   *httptest.Server
-	cli  *http.Client
-	csrf string
+	dataDir string
+	origin  string
+	t       *testing.T
+	srv     *server.Server
+	ts      *httptest.Server
+	cli     *http.Client
+	csrf    string
 }
 
 func newEnv(t *testing.T) *env { return newEnvCfg(t, nil) }
@@ -58,7 +60,7 @@ func newEnvCfg(t *testing.T, mut func(*server.Config)) *env {
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(func() { ts.Close(); s.Close() })
 	jar, _ := cookiejar.New(nil)
-	e := &env{t: t, srv: s, ts: ts, cli: &http.Client{Jar: jar}}
+	e := &env{t: t, srv: s, ts: ts, cli: &http.Client{Jar: jar}, dataDir: cfg.DataDir, origin: cfg.PublicOrigin}
 	var login struct{ CSRF string }
 	if code := e.call("POST", "/api/login", map[string]string{"username": "admin", "password": adminPW}, &login); code != 200 {
 		t.Fatalf("login: %d", code)
@@ -74,7 +76,7 @@ func (e *env) call(method, path string, body any, out any) int {
 		rd = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequest(method, e.ts.URL+path, rd)
-	req.Header.Set("Origin", origin)
+	req.Header.Set("Origin", e.origin)
 	req.Header.Set("X-CSRF-Token", e.csrf)
 	resp, err := e.cli.Do(req)
 	if err != nil {
@@ -284,7 +286,7 @@ func TestPairingBruteForceLockout(t *testing.T) {
 func TestDashboardCSRFAndOrigin(t *testing.T) {
 	e := newEnv(t)
 	req, _ := http.NewRequest("POST", e.ts.URL+"/api/pairing/lookup", bytes.NewReader([]byte(`{"code":"x"}`)))
-	req.Header.Set("Origin", origin)
+	req.Header.Set("Origin", e.origin)
 	resp, _ := e.cli.Do(req)
 	if resp.StatusCode != 403 {
 		t.Fatalf("missing CSRF accepted: %d", resp.StatusCode)

@@ -173,6 +173,18 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes", s.authed("viewer", s.handleNodes))
 	mux.HandleFunc("GET /api/nodes/{id}/metrics", s.authed("viewer", s.handleNodeMetrics))
 	mux.HandleFunc("POST /api/nodes/{id}/revoke", s.authed("admin", s.handleRevoke))
+	mux.HandleFunc("POST /api/nodes/update-agents", s.authed("admin", s.handleUpdateAgents))
+	mux.HandleFunc("GET /api/notify/channels", s.authed("admin", s.handleNotifyList))
+	mux.HandleFunc("POST /api/notify/channels", s.authed("admin", s.handleNotifySave))
+	mux.HandleFunc("POST /api/notify/test", s.authed("admin", s.handleNotifyTest))
+	mux.HandleFunc("GET /api/cloudflare", s.authed("admin", s.handleCFStatus))
+	mux.HandleFunc("POST /api/cloudflare/token", s.authed("admin", s.handleCFToken))
+	mux.HandleFunc("GET /api/cloudflare/tunnels", s.authed("admin", s.handleCFTunnels))
+	mux.HandleFunc("POST /api/cloudflare/plan", s.authed("admin", s.handleCFPlan))
+	mux.HandleFunc("POST /api/cloudflare/apply", s.authed("admin", s.handleCFApply))
+	mux.HandleFunc("POST /api/cloudflare/remove", s.authed("admin", s.handleCFRemove))
+	mux.HandleFunc("POST /api/cloudflare/create-tunnel", s.authed("admin", s.handleCFCreateTunnel))
+	mux.HandleFunc("GET /api/cloudflare/check", s.authed("admin", s.handleCFCheck))
 	mux.HandleFunc("POST /api/enrol-tokens", s.authed("admin", s.handleEnrolTokenCreate))
 	mux.HandleFunc("GET /api/enrol-tokens/{id}", s.authed("admin", s.handleEnrolTokenStatus))
 	mux.HandleFunc("POST /api/pairing/lookup", s.authed("admin", s.handlePairLookup))
@@ -302,4 +314,5 @@ func (s *Server) audit(actor, action, target, outcome, detail, ip string) {
 	if err := s.Store.Audit(store.AuditEntry{TS: s.now(), Actor: actor, Action: action, Target: target, Outcome: outcome, Detail: detail, IP: ip}); err != nil {
 		s.log.Error("audit write failed", "err", err)
 	}
+	s.eventFromAudit(actor, action, target, outcome, detail)
 }

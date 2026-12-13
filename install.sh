@@ -105,9 +105,33 @@ services:
     mem_limit: 256m
     pids_limit: 128
     networks: [raynodes]
+  # Optional: only started when COMPOSE_PROFILES=tunnel (Settings > Cloudflare >
+  # "Create a new tunnel" writes the connector token it reads).
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    container_name: raynodes-cloudflared
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/token/token"]
+    user: "65532:65532"
+    volumes: ["$PREFIX/host/data/cloudflared:/token:ro"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks: [raynodes]
 networks:
   raynodes: {}
 YML
+  install -d -m 0700 -o 65532 -g 65532 "$PREFIX/host/data/cloudflared"
+  if [ ! -f "$PREFIX/host/.env" ]; then
+    say ""
+    say "Cloudflare: if you ALREADY run a tunnel, answer N and add the two hostnames to it"
+    say "(by hand, or from Settings > Cloudflare in the dashboard). Answer Y only if you"
+    say "want RayNodes to run its own cloudflared, set up from the dashboard later."
+    read -rp "Run a bundled cloudflared for RayNodes? [y/N] " cf
+    if [[ "$cf" =~ ^[Yy] ]]; then echo "COMPOSE_PROFILES=tunnel" > "$PREFIX/host/.env"; else : > "$PREFIX/host/.env"; fi
+  fi
   echo "$AGENT_URL" > "$PREFIX/host/agent_url"
   (cd "$PREFIX/host" && compose build -q && compose run --rm controller fingerprint >/dev/null)
   if [ -s "$PREFIX/host/data/raynodes.db" ]; then
@@ -127,7 +151,9 @@ RayNodes controller is running on http://127.0.0.1:8443 (localhost only).
 Controller CA fingerprint (nodes must be given this exact value):
   $FP
 
-Cloudflare Tunnel: add two public hostnames to your EXISTING tunnel
+Cloudflare Tunnel: the easiest way is the dashboard: Settings > Cloudflare
+(adds only these two hostnames, never changes your other routes). Or add the two
+public hostnames to your EXISTING tunnel by hand
 (Zero Trust > Networks > Tunnels > your tunnel > Public Hostname), both with
 service http://localhost:8443:
   ${ORIGIN#https://}  -> http://localhost:8443   (dashboard; Cloudflare Access recommended)
@@ -314,6 +340,31 @@ update() {
       if [[ "$au" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
         sed -i "s#^\(      RAYNODES_PUBLIC_ORIGIN: .*\)\$#\1\n      RAYNODES_AGENT_URL: \"$au\"#" "$PREFIX/host/docker-compose.yml"
       fi
+    fi
+    # Older installs: add the optional (off by default) bundled cloudflared service.
+    if ! grep -q "raynodes-cloudflared" "$PREFIX/host/docker-compose.yml" && [ "$(tail -n2 "$PREFIX/host/docker-compose.yml")" = "$(printf 'networks:\n  raynodes: {}')" ]; then
+      head -n -2 "$PREFIX/host/docker-compose.yml" > "$PREFIX/host/docker-compose.yml.new"
+      cat >> "$PREFIX/host/docker-compose.yml.new" <<YML
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    container_name: raynodes-cloudflared
+    profiles: [tunnel]
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run", "--token-file", "/token/token"]
+    user: "65532:65532"
+    volumes: ["$PREFIX/host/data/cloudflared:/token:ro"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 128m
+    networks: [raynodes]
+networks:
+  raynodes: {}
+YML
+      mv -f "$PREFIX/host/docker-compose.yml.new" "$PREFIX/host/docker-compose.yml"
+      install -d -m 0700 -o 65532 -g 65532 "$PREFIX/host/data/cloudflared"
+      [ -f "$PREFIX/host/.env" ] || : > "$PREFIX/host/.env"
+      say "Added the optional bundled cloudflared (off; enable with COMPOSE_PROFILES=tunnel in $PREFIX/host/.env)."
     fi
     (cd "$PREFIX/host" && compose build -q && compose up -d)
     say "Controller updated (data backup kept next to data/)."

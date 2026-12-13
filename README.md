@@ -29,15 +29,18 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 
 | | |
 |---|---|
+| **One-command adoption** | Devices → Add Device gives a single-use, 10-minute install command, like adopting a UniFi device |
 | **Monitoring** | Live and historical CPU, memory, swap, disk, network, temperatures, latency, pending updates |
+| **Drive health** | S.M.A.R.T. status, temperature, wear and error counters for SATA and NVMe drives |
 | **Remote terminal** | Full PTY in the browser, multiple tabs, runs as a user you choose per server |
 | **Files** | Browse, edit, upload and download inside folders the server allows |
 | **Services & logs** | systemd start/stop/restart/enable, live journal, processes |
 | **Docker** | Containers, stats, logs, Compose stacks, images, volumes, networks |
-| **Updates & power** | apt updates, reboot/shutdown, one-click signed agent upgrades |
+| **Updates & power** | apt updates, reboot/shutdown, signed agent upgrades for one device or the whole fleet |
 | **Automation** | Run a command on many servers at once; cron-scheduled tasks with history |
 | **Private networking** | Forward a port from one node to a service on another, encrypted node-to-node |
-| **Alerts** | Offline, CPU, memory, disk, swap, temperature rules with Slack/Discord webhooks |
+| **Alerts & notifications** | Offline, CPU, memory, disk, swap and temperature rules, sent to ntfy, Gotify, Telegram, Discord, Slack, email or webhooks. Also notifies on new devices, security changes and releases |
+| **Cloudflare Tunnel** | Optional, from the dashboard: use your existing tunnel or create one. RayNodes only *adds* its two hostnames and never changes your other routes or DNS |
 | **Access control** | Users, roles, per-server permissions, passkeys, TOTP + recovery codes, full audit log |
 
 ## Screenshots
@@ -50,6 +53,14 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 <tr>
 <td><img src="docs/screenshots/files.png" alt="File manager"><p align="center"><b>File manager</b></p></td>
 <td><img src="docs/screenshots/networking.png" alt="Private networking"><p align="center"><b>Private node-to-node forwards</b></p></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/add-device.png" alt="Add device"><p align="center"><b>One-command device adoption</b></p></td>
+<td><img src="docs/screenshots/alerts.png" alt="Alerts"><p align="center"><b>Alerts & notification channels</b></p></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/cloudflare.png" alt="Cloudflare"><p align="center"><b>Cloudflare Tunnel integration</b></p></td>
+<td><img src="docs/screenshots/disks.png" alt="Drive health"><p align="center"><b>Disks & drive health</b></p></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/automation.png" alt="Automation"><p align="center"><b>Bulk commands & scheduled tasks</b></p></td>

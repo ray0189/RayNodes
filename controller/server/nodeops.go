@@ -490,3 +490,76 @@ func (s *Server) runEverywhere(ctx context.Context, nodes []string, actor, cmd s
 	wg.Wait()
 	return out
 }
+
+// handleUpdateAgents installs the latest signed release on every online
+// device the caller administers whose agent is older. One re-authentication
+// covers the batch (TOTP codes are single-use); each device still verifies
+// the release signature itself and rolls back if the new agent fails.
+func (s *Server) handleUpdateAgents(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
+	var req struct {
+		Version string `json:"version"`
+		confirm
+	}
+	if !decode(w, r, &req) {
+		return
+	}
+	s.latestMu.Lock()
+	latest := s.latest
+	s.latestMu.Unlock()
+	if latest == "" || req.Version != latest {
+		writeErr(w, 409, "the requested version is not the latest known release")
+		return
+	}
+	if !s.reauth(w, rc, req.confirm) {
+		return
+	}
+	nodes, err := s.Store.ListNodes()
+	if err != nil {
+		writeErr(w, 500, "internal error")
+		return
+	}
+	want := strings.TrimPrefix(latest, "v")
+	type res struct {
+		Node     string `json:"node"`
+		Hostname string `json:"hostname"`
+		From     string `json:"from"`
+		Result   string `json:"result"`
+	}
+	var mu sync.Mutex
+	out := []res{}
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for _, n := range nodes {
+		ac := s.hub.get(n.ID)
+		if ac == nil || !s.can(rc.user, n.ID, protocol.CapAdmin) {
+			continue
+		}
+		ac.mu.Lock()
+		cur := ""
+		if ac.hello != nil {
+			cur = ac.hello.AgentVersion
+		}
+		ac.mu.Unlock()
+		if strings.TrimPrefix(cur, "v") == want {
+			continue
+		}
+		wg.Add(1)
+		go func(id, host, cur string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			args, _ := json.Marshal(map[string]string{"version": latest})
+			_, _, err := s.nodeOp(r.Context(), id, rc.user.Username, "agent.update", args, opTimeout("agent.update", args))
+			s.audit(rc.user.Username, "op", id, outcome(err), "agent.update "+latest+" (fleet)", rc.ip)
+			result := "updated"
+			if err != nil {
+				result = "failed: " + truncate(err.Error(), 200)
+			}
+			mu.Lock()
+			out = append(out, res{id, host, cur, result})
+			mu.Unlock()
+		}(n.ID, n.Hostname, cur)
+	}
+	wg.Wait()
+	writeJSON(w, 200, out)
+}

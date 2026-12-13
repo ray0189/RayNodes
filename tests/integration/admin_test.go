@@ -66,7 +66,7 @@ func (e *env) op(node, op string, args any, pw string) opResp {
 
 func (e *env) loginAs(user, pw, code string) (*env, int) {
 	jar, _ := cookiejar.New(nil)
-	e2 := &env{t: e.t, srv: e.srv, ts: e.ts, cli: &http.Client{Jar: jar}}
+	e2 := &env{t: e.t, srv: e.srv, ts: e.ts, cli: &http.Client{Jar: jar}, origin: e.origin, dataDir: e.dataDir}
 	var login struct{ CSRF string }
 	c := e2.call("POST", "/api/login", map[string]string{"username": user, "password": pw, "totp": code}, &login)
 	e2.csrf = login.CSRF
@@ -344,7 +344,7 @@ func TestTOTPAndRecovery(t *testing.T) {
 		t.Fatal("TOTP code reused after enable")
 	}
 	jar, _ := cookiejar.New(nil)
-	e2 := &env{t: t, srv: e.srv, ts: e.ts, cli: &http.Client{Jar: jar}}
+	e2 := &env{t: t, srv: e.srv, ts: e.ts, cli: &http.Client{Jar: jar}, origin: e.origin}
 	if c := e2.call("POST", "/api/login", map[string]string{"username": "admin", "password": adminPW, "recovery_code": en.RecoveryCodes[0]}, nil); c != 200 {
 		t.Fatalf("recovery login: %d", c)
 	}

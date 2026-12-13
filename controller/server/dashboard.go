@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -58,9 +59,17 @@ func (s *Server) cookieName() string {
 
 // originOK enforces strict same-origin for every state-changing request.
 // Fails closed when no public origin is configured.
+var loopbackHostRE = regexp.MustCompile(`^(localhost|127\.0\.0\.1):[0-9]{1,5}$`)
+
 func (s *Server) originOK(r *http.Request) bool {
 	o := r.Header.Get("Origin")
-	return s.cfg.PublicOrigin != "" && o != "" && o == s.cfg.PublicOrigin
+	if s.cfg.PublicOrigin != "" && o != "" && o == s.cfg.PublicOrigin {
+		return true
+	}
+	// Direct loopback access (e.g. an SSH tunnel before Cloudflare is set up):
+	// the page's origin must be exactly the loopback host it is talking to.
+	// Requests arriving through Cloudflare carry the public Host and never match.
+	return o != "" && loopbackHostRE.MatchString(r.Host) && o == "http://"+r.Host
 }
 
 func (s *Server) authed(minRole string, h func(http.ResponseWriter, *http.Request, *reqCtx)) http.HandlerFunc {

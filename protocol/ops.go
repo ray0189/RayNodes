@@ -29,6 +29,7 @@ type OpSpec struct {
 var Ops = map[string]OpSpec{
 	"sys.info":        {Cap: CapMonitor},
 	"disk.info":       {Cap: CapMonitor},
+	"disk.smart":      {Cap: CapMonitor},
 	"net.info":        {Cap: CapMonitor},
 	"proc.list":       {Cap: CapMonitor},
 	"pkg.updates":     {Cap: CapMonitor},

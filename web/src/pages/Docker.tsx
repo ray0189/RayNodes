@@ -21,7 +21,7 @@ function Containers({ node }: { node: string }) {
   const [cs, setCs] = useState<C[] | null>(null), [st, setSt] = useState<Stat>({})
   const [logs, setLogs] = useState<{ name: string; ws: WebSocket } | null>(null), [ins, setIns] = useState<unknown>(null)
   const act = useAction(), confirm = useConfirm()
-  const load = () => act(async () => { setCs(await op<C[]>(node, 'docker.ps')); setSt(await op<Stat>(node, 'docker.stats')) })
+  const load = () => act(async () => { setCs((await op<C[]>(node, 'docker.ps')) ?? []); setSt((await op<Stat>(node, 'docker.stats')) ?? {}) })
   useEffect(() => { setCs(null); load(); const t = setInterval(load, 15000); return () => clearInterval(t) }, [node]) // eslint-disable-line
   if (!cs) return <Empty>Loading…</Empty>
   const action = (c: C, a: string) => act(async () => { await op(node, 'docker.action', { id: c.id, action: a }); load() }, `${a} ${c.name}`)
@@ -29,8 +29,8 @@ function Containers({ node }: { node: string }) {
     <div className="scroll"><table><thead><tr><th>Name</th><th>Image</th><th>State</th><th>CPU</th><th>Memory</th><th>Ports</th><th /></tr></thead><tbody>
       {cs.map(c => { const s = st[c.id]; return <tr key={c.id}>
         <td><b>{c.name}</b>{c.project && <div className="muted small">{c.project}</div>}</td><td className="small mono">{c.image}</td>
-        <td><span className={`dot ${c.state === 'running' ? (c.health.includes('unhealthy') ? 'warn' : 'on') : 'off'}`} />{c.status}</td>
-        <td>{s ? `${s.cpu.toFixed(1)}%` : '—'}</td><td>{s ? fmtBytes(s.mem_usage) : '—'}</td><td className="small mono">{c.ports.join(' ')}</td>
+        <td><span className={`dot ${c.state === 'running' ? ((c.health ?? '').includes('unhealthy') ? 'warn' : 'on') : 'off'}`} />{c.status}</td>
+        <td>{s ? `${s.cpu.toFixed(1)}%` : '—'}</td><td>{s ? fmtBytes(s.mem_usage) : '—'}</td><td className="small mono">{(c.ports ?? []).join(' ')}</td>
         <td className="actions">
           {c.state === 'running' ? <><button className="small" onClick={() => action(c, 'restart')}>Restart</button><button className="small" onClick={() => action(c, 'stop')}>Stop</button></> : <button className="small" onClick={() => action(c, 'start')}>Start</button>}
           <button className="small" onClick={() => act(async () => setLogs({ name: c.name, ws: await openStream(node, 'docker.logs', { id: c.id, tail: 300 }) }))}>Logs</button>
@@ -46,14 +46,14 @@ function Containers({ node }: { node: string }) {
 function Stacks({ node }: { node: string }) {
   const [s, setS] = useState<Stack[] | null>(null), [out, setOut] = useState<{ t: string; ws: WebSocket } | null>(null)
   const act = useAction()
-  const load = () => act(async () => setS(await op<Stack[]>(node, 'docker.stacks')))
+  const load = () => act(async () => setS((await op<Stack[]>(node, 'docker.stacks')) ?? []))
   useEffect(() => { setS(null); load() }, [node]) // eslint-disable-line
   if (!s) return <Empty>Loading…</Empty>
   if (!s.length) return <Empty>No Docker Compose projects found on this node.</Empty>
   const run = (p: string, a: string) => act(async () => setOut({ t: `${a} ${p}`, ws: await openStream(node, 'docker.stack', { project: p, action: a }) }))
   return <>
     <table><thead><tr><th>Project</th><th>Directory</th><th>Running</th><th>Services</th><th /></tr></thead><tbody>
-      {s.map(x => <tr key={x.name}><td><b>{x.name}</b></td><td className="mono small">{x.working_dir}</td><td>{x.running}/{x.total}</td><td className="small">{[...new Set(x.services)].join(', ')}</td>
+      {s.map(x => <tr key={x.name}><td><b>{x.name}</b></td><td className="mono small">{x.working_dir}</td><td>{x.running}/{x.total}</td><td className="small">{[...new Set(x.services ?? [])].join(', ')}</td>
         <td className="actions">{['up', 'restart', 'pull', 'down'].map(a => <button key={a} className={`small ${a === 'down' ? 'danger' : ''}`} onClick={() => run(x.name, a)}>{a}</button>)}</td></tr>)}
     </tbody></table>
     {out && <Modal title={`docker compose ${out.t}`} onClose={() => { setOut(null); load() }} wide><StreamOutput ws={out.ws} /></Modal>}
@@ -67,13 +67,13 @@ function Raw({ node, kind }: { node: string; kind: 'Images' | 'Volumes' | 'Netwo
   useEffect(() => { setD(null); load() }, [node, kind]) // eslint-disable-line
   if (!d) return <Empty>Loading…</Empty>
   if (kind === 'Images') return <table><thead><tr><th>Tags</th><th>ID</th><th>Size</th><th>Created</th><th /></tr></thead><tbody>
-    {(d as { Id: string; RepoTags: string[] | null; Size: number; Created: number }[]).map(i => <tr key={i.Id}><td className="mono small">{(i.RepoTags ?? ['<none>']).join(', ')}</td><td className="mono small">{i.Id.slice(7, 19)}</td><td>{fmtBytes(i.Size)}</td><td className="small">{new Date(i.Created * 1000).toLocaleDateString()}</td>
+    {((d as { Id: string; RepoTags: string[] | null; Size: number; Created: number }[] | null) ?? []).map(i => <tr key={i.Id}><td className="mono small">{(i.RepoTags ?? ['<none>']).join(', ')}</td><td className="mono small">{i.Id.slice(7, 19)}</td><td>{fmtBytes(i.Size)}</td><td className="small">{new Date(i.Created * 1000).toLocaleDateString()}</td>
       <td><button className="small danger" onClick={async () => { const c = await confirm('Remove image', i.RepoTags?.join(', ') ?? i.Id, true); if (c) { await act(() => op(node, 'docker.rmi', { id: i.Id }, c), 'Image removed'); load() } }}>Remove</button></td></tr>)}
   </tbody></table>
   if (kind === 'Volumes') return <table><thead><tr><th>Name</th><th>Driver</th><th>Mountpoint</th></tr></thead><tbody>
     {((d as { Volumes: { Name: string; Driver: string; Mountpoint: string }[] | null }).Volumes ?? []).map(v => <tr key={v.Name}><td className="mono small">{v.Name}</td><td>{v.Driver}</td><td className="mono small">{v.Mountpoint}</td></tr>)}
   </tbody></table>
   return <table><thead><tr><th>Name</th><th>Driver</th><th>Scope</th><th>Subnet</th></tr></thead><tbody>
-    {(d as { Id: string; Name: string; Driver: string; Scope: string; IPAM?: { Config?: { Subnet?: string }[] } }[]).map(n => <tr key={n.Id}><td>{n.Name}</td><td>{n.Driver}</td><td>{n.Scope}</td><td className="mono small">{n.IPAM?.Config?.map(c => c.Subnet).join(', ')}</td></tr>)}
+    {((d as { Id: string; Name: string; Driver: string; Scope: string; IPAM?: { Config?: { Subnet?: string }[] } }[] | null) ?? []).map(n => <tr key={n.Id}><td>{n.Name}</td><td>{n.Driver}</td><td>{n.Scope}</td><td className="mono small">{n.IPAM?.Config?.map(c => c.Subnet).join(', ')}</td></tr>)}
   </tbody></table>
 }

@@ -122,7 +122,7 @@ func dockerPS(ctx context.Context, e *Executor, _ json.RawMessage) (any, error) 
 		if len(c.Names) > 0 {
 			name = strings.TrimPrefix(c.Names[0], "/")
 		}
-		var ports []string
+		ports := []string{}
 		for _, p := range c.Ports {
 			if p.PublicPort > 0 {
 				ports = append(ports, fmt.Sprintf("%s:%d->%d/%s", p.IP, p.PublicPort, p.PrivatePort, p.Type))
