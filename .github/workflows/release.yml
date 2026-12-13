@@ -11,10 +11,11 @@ jobs:
         with: { go-version-file: go.mod }
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Build dashboard (embedded by the controller, so before tests)
+        run: cd web && npm ci --ignore-scripts && npm run build
       - run: go test -race -count=1 ./...
       - name: Reproducible build
         run: |
-          cd web && npm ci --ignore-scripts && npm run build && cd ..
           V=${GITHUB_REF_NAME}
           PUBKEY="$(sed -n "s/^RELEASE_PUBKEY='\(.*\)'$/\1/p" install.sh)"
           # multi-line PEM is embedded via a file to keep ldflags simple
