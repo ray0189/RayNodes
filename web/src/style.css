@@ -101,3 +101,22 @@ textarea.code-editor { min-height: 55vh; font-family: ui-monospace, SFMono-Regul
 .prio.p0, .prio.p1, .prio.p2, .prio.p3 { color: var(--bad); } .prio.p4 { color: var(--warn); }
 .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
 .filters input[type=search] { min-width: 280px; flex: 1; }
+
+/* uptime: per-location detail and status pages */
+tr.sub > td { background: var(--bg2, rgba(127,127,127,.06)); padding: 8px 16px }
+table.inner { width: 100%; margin: 0 }
+pre.wrap { white-space: pre-wrap; word-break: break-all; padding: 8px; border-radius: 6px; background: rgba(127,127,127,.1) }
+.status-public { max-width: 860px; margin: 40px auto; padding: 0 20px }
+.status-public h1 { margin-bottom: 16px }
+.status-public section { padding: 16px 0; border-bottom: 1px solid rgba(127,127,127,.2) }
+.status-public .row { justify-content: space-between }
+.status-public .banner { padding: 14px 18px; border-radius: 8px; font-weight: 600; margin-bottom: 12px; background: rgba(127,127,127,.12) }
+.status-public .banner.ok { background: color-mix(in srgb, #008a17 16%, transparent) }
+.status-public .banner.bad { background: color-mix(in srgb, #ec4647 16%, transparent) }
+.days { display: grid; grid-template-columns: repeat(90, 1fr); gap: 2px; margin: 10px 0 4px; height: 30px }
+.days .d { border-radius: 2px; background: rgba(127,127,127,.25) }
+.days .d.up { background: #008a17 }
+.days .d.part { background: #f2a600 }
+.days .d.down { background: #ec4647 }
+.days .d:hover { opacity: .7 }
+@media (prefers-color-scheme: dark) { .days .d.up { background: #0aac23 } .days .d.part { background: #d28e05 } .days .d.down { background: #eb6263 } }

@@ -41,7 +41,8 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 | **Updates & power** | apt updates, reboot/shutdown, signed agent upgrades for one device or the whole fleet |
 | **Automation** | Run a command on many servers at once; cron-scheduled tasks with history |
 | **Private networking** | Forward a port from one node to a service on another, encrypted node-to-node |
-| **Uptime monitoring** | HTTP(S), keyword and TCP checks with 24 h / 7 day uptime, response times, heartbeat bars and TLS-expiry warnings |
+| **Uptime monitoring** | HTTP(S), keyword, JSON, TCP, DNS, ping (loss and jitter), WebSocket and database-handshake checks, run from the controller and from chosen devices. Each device can only probe the ranges allowed by its own policy. TLS-expiry warnings and path tracing |
+| **Heartbeats, SLOs and status pages** | Push URLs for cron jobs and backups (interval or cron schedule, grace period), 30-day SLOs with error budgets and burn-rate alerts, and opt-in public status pages that never reveal internal details |
 | **Alerts & notifications** | Offline, CPU, memory, disk, swap and temperature rules, sent to ntfy, Gotify, Telegram, Discord, Slack, email or webhooks. Also notifies on new devices, security changes and releases |
 | **Cloudflare Tunnel** | Optional, from the dashboard: use your existing tunnel or create one. RayNodes only *adds* its two hostnames and never changes your other routes or DNS |
 | **Access control** | Users, roles, per-server permissions, passkeys, TOTP + recovery codes, full audit log |
@@ -63,6 +64,9 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 </tr>
 <tr>
 <td><img src="docs/screenshots/logs.png" alt="Logs"><p align="center"><b>Central log search</b></p></td>
+
+![Uptime checks from several locations](docs/screenshots/uptime.png)
+![Public status page](docs/screenshots/status-page.png)
 <td><img src="docs/screenshots/containers.png" alt="Containers"><p align="center"><b>Container history</b></p></td>
 </tr>
 <tr>

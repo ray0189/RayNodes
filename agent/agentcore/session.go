@@ -87,6 +87,10 @@ func (ns *nodeSession) handleControllerStream(st net.Conn) {
 	case "fwd.dial":
 		ns.fwdDial(st, req)
 		return
+	case "net.probe", "net.trace":
+		// Probes need no privilege: run in the unprivileged agent, not the helper.
+		ex.ServeRequest(st, req)
+		return
 	}
 	if ns.c.HelperSocket == "" {
 		ex.ServeRequest(st, req)

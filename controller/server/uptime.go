@@ -2,14 +2,14 @@ package server
 
 import (
 	"context"
-	"crypto/tls"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
-	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,132 +17,138 @@ import (
 
 	"github.com/raynodes/raynodes/controller/notify"
 	"github.com/raynodes/raynodes/controller/store"
+	"github.com/raynodes/raynodes/probe"
+	"github.com/raynodes/raynodes/redact"
 )
 
-var tcpTargetRE = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}:[0-9]{1,5}$|^\[[0-9a-fA-F:]+\]:[0-9]{1,5}$`)
+const maxSources = 8
 
-func validMonitor(m *store.Monitor) error {
+// ControllerProbeGuard vets every address the controller's own checks dial.
+// It is a variable only so tests can reach httptest servers on loopback.
+var ControllerProbeGuard probe.Guard = probe.ControllerGuard
+
+func specOf(m store.Monitor) probe.Spec {
+	c := m.Config
+	return probe.Spec{Kind: m.Kind, Target: m.Target, TimeoutSec: m.TimeoutSec, ExpectStatus: m.ExpectStatus, Keyword: m.Keyword,
+		JSONPath: c.JSONPath, JSONExpect: c.JSONExpect, DNSType: c.DNSType, DNSServer: c.DNSServer, DNSExpect: c.DNSExpect,
+		Count: c.Count, MaxLossPct: c.MaxLossPct, DBKind: c.DBKind}
+}
+
+// validMonitor normalises and checks a monitor (never trusting the client).
+func (s *Server) validMonitor(m *store.Monitor) error {
 	m.Name = strings.TrimSpace(m.Name)
-	if m.Name == "" || len(m.Name) > 80 {
+	m.PublicName = strings.TrimSpace(m.PublicName)
+	if m.Name == "" || len(m.Name) > 80 || len(m.PublicName) > 80 {
 		return errors.New("name required (max 80 chars)")
 	}
-	switch m.Kind {
-	case "http", "keyword":
-		u, err := url.Parse(m.Target)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil {
-			return errors.New("target must be an http(s):// URL without credentials")
-		}
-		if m.Kind == "keyword" && (m.Keyword == "" || len(m.Keyword) > 200) {
-			return errors.New("keyword required")
-		}
-	case "tcp":
-		if !tcpTargetRE.MatchString(m.Target) {
-			return errors.New("target must be host:port")
-		}
-		if p, _ := strconv.Atoi(m.Target[strings.LastIndex(m.Target, ":")+1:]); p < 1 || p > 65535 {
-			return errors.New("invalid port")
-		}
-	default:
-		return errors.New("kind must be http, keyword or tcp")
+	if m.SLO != 0 && (m.SLO < 50 || m.SLO >= 100) {
+		return errors.New("SLO must be between 50 and 99.999 %")
 	}
+	if m.Kind == "push" {
+		m.Target, m.Sources = "", []string{}
+		if m.IntervalSec == 0 {
+			m.IntervalSec = 3600
+		}
+		if m.Config.Cron != "" {
+			if _, err := cronParser.Parse(m.Config.Cron); err != nil {
+				return errors.New("invalid cron expression")
+			}
+		}
+		if m.IntervalSec < 60 || m.IntervalSec > 31*86400 || m.Config.GraceSec < 0 || m.Config.GraceSec > 86400 {
+			return errors.New("expected every 1 min to 31 days, grace up to 24 h")
+		}
+		m.Config = store.MonitorConfig{Cron: m.Config.Cron, GraceSec: m.Config.GraceSec}
+		return nil
+	}
+	sp := specOf(*m)
+	if err := sp.Validate(); err != nil {
+		return err
+	}
+	// keep normalised values
+	m.TimeoutSec = sp.TimeoutSec
+	m.Config = store.MonitorConfig{JSONPath: sp.JSONPath, JSONExpect: sp.JSONExpect, DNSType: sp.DNSType, DNSServer: sp.DNSServer,
+		DNSExpect: sp.DNSExpect, Count: sp.Count, MaxLossPct: sp.MaxLossPct, DBKind: sp.DBKind}
 	if m.IntervalSec == 0 {
 		m.IntervalSec = 60
 	}
-	if m.TimeoutSec == 0 {
-		m.TimeoutSec = 10
+	if m.IntervalSec < 20 || m.IntervalSec > 86400 || m.TimeoutSec >= m.IntervalSec {
+		return errors.New("interval 20 s to 24 h, and longer than the timeout")
 	}
-	if m.IntervalSec < 20 || m.IntervalSec > 86400 || m.TimeoutSec < 1 || m.TimeoutSec > 60 || m.TimeoutSec >= m.IntervalSec {
-		return errors.New("interval 20s-24h, timeout 1-60s and shorter than the interval")
+	if len(m.Sources) > maxSources {
+		return fmt.Errorf("at most %d locations", maxSources)
 	}
-	if m.ExpectStatus != 0 && (m.ExpectStatus < 100 || m.ExpectStatus > 599) {
-		return errors.New("invalid expected status")
+	seen := map[string]bool{}
+	var src []string
+	for _, id := range m.Sources {
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if n, err := s.Store.GetNode(id); err != nil || n == nil {
+			return errors.New("unknown probe location")
+		}
+		src = append(src, id)
 	}
+	if src == nil {
+		src = []string{}
+	}
+	m.Sources = src
 	return nil
 }
 
-// probe runs one check. It never follows more than 5 redirects and reads at
-// most 1 MiB of body.
-func probe(ctx context.Context, m store.Monitor) store.MonitorResult {
+// runCheck performs one check from one location ("" = controller).
+// unknown is true when the location could not run it (node offline).
+func (s *Server) runCheck(ctx context.Context, m store.Monitor, source string) (r store.MonitorResult, unknown bool) {
 	start := time.Now()
-	r := store.MonitorResult{TS: start.Unix()}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(m.TimeoutSec)*time.Second)
-	defer cancel()
-	fail := func(d string) store.MonitorResult {
-		r.Ms, r.Detail = time.Since(start).Milliseconds(), d
-		return r
-	}
-	if m.Kind == "tcp" {
-		c, err := (&net.Dialer{}).DialContext(ctx, "tcp", m.Target)
+	var pr probe.Result
+	if source == "" {
+		pr = probe.Run(ctx, specOf(m), ControllerProbeGuard)
+	} else {
+		_, raw, err := s.nodeOp(ctx, source, "system:uptime", "net.probe", specOf(m), time.Duration(m.TimeoutSec+10)*time.Second)
 		if err != nil {
-			return fail(shortErr(err))
-		}
-		c.Close()
-		r.Up, r.Ms, r.Detail = true, time.Since(start).Milliseconds(), "connected"
-		return r
-	}
-	cl := &http.Client{
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, DisableKeepAlives: true, Proxy: nil},
-		CheckRedirect: func(_ *http.Request, via []*http.Request) error {
-			if len(via) >= 5 {
-				return errors.New("too many redirects")
+			if errors.Is(err, ErrOffline) || strings.Contains(err.Error(), "did not respond") {
+				return r, true
 			}
-			return nil
-		},
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", m.Target, nil)
-	if err != nil {
-		return fail("bad URL")
-	}
-	req.Header.Set("User-Agent", "RayNodes-Uptime/1")
-	resp, err := cl.Do(req)
-	if err != nil {
-		return fail(shortErr(err))
-	}
-	defer resp.Body.Close()
-	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
-		d := int(time.Until(resp.TLS.PeerCertificates[0].NotAfter).Hours() / 24)
-		r.CertDays = &d
-	}
-	okStatus := resp.StatusCode < 400
-	if m.ExpectStatus != 0 {
-		okStatus = resp.StatusCode == m.ExpectStatus
-	}
-	if !okStatus {
-		return fail(fmt.Sprintf("HTTP %d", resp.StatusCode))
-	}
-	if m.Kind == "keyword" {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		if !strings.Contains(string(body), m.Keyword) {
-			return fail(fmt.Sprintf("HTTP %d, keyword not found", resp.StatusCode))
+			pr = probe.Result{Detail: redact.Truncate(err.Error(), 200)} // e.g. refused by node policy
+		} else if json.Unmarshal(raw, &pr) != nil {
+			return r, true
 		}
+		pr.Detail = redact.Truncate(redact.String(pr.Detail), 200) // node output is untrusted
 	}
-	r.Up, r.Ms, r.Detail = true, time.Since(start).Milliseconds(), fmt.Sprintf("HTTP %d", resp.StatusCode)
-	return r
-}
-
-func shortErr(err error) string {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		err = ue.Err
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "timed out"
-	}
-	return truncate(err.Error(), 160)
+	return store.MonitorResult{TS: start.Unix(), Up: pr.Up, Ms: pr.Ms, Detail: pr.Detail, CertDays: pr.CertDays, Source: source,
+		LossPct: pr.LossPct, JitterMs: pr.JitterMs}, false
 }
 
 type monState struct {
-	last     time.Time
-	up       *bool
-	fails    int
-	certWarn bool
+	last      time.Time
+	up        *bool
+	fails     int
+	certWarn  bool
+	burnWarn  bool
+	firstSeen time.Time
 }
 
-// RunUptime checks due monitors. A monitor is reported down after two
+type monKey struct {
+	id  int64
+	src string
+}
+
+func (s *Server) hostname(id string) string {
+	if id == "" {
+		return "controller"
+	}
+	if n, err := s.Store.GetNode(id); err == nil && n != nil {
+		return n.Hostname
+	}
+	return id
+}
+
+// RunUptime checks due monitors. A location is reported down after two
 // consecutive failures (to avoid flapping on one lost packet).
 func (s *Server) RunUptime(ctx context.Context) {
-	states := map[int64]*monState{}
+	states := map[monKey]*monState{}
 	var mu sync.Mutex
+	sem := make(chan struct{}, 32) // bound concurrent checks
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	for {
@@ -160,69 +166,330 @@ func (s *Server) RunUptime(ctx context.Context) {
 			if !m.Enabled {
 				continue
 			}
-			mu.Lock()
-			st := states[m.ID]
-			if st == nil {
-				st = &monState{}
-				states[m.ID] = st
-			}
-			due := now.Sub(st.last) >= time.Duration(m.IntervalSec)*time.Second
-			if due {
-				st.last = now
-			}
-			mu.Unlock()
-			if !due {
+			if m.Kind == "push" {
+				mu.Lock()
+				st := states[monKey{m.ID, ""}]
+				if st == nil {
+					st = &monState{firstSeen: now}
+					states[monKey{m.ID, ""}] = st
+				}
+				mu.Unlock()
+				s.evalHeartbeat(m, st, &mu, now)
 				continue
 			}
-			go func(m store.Monitor, st *monState) {
-				res := probe(ctx, m)
-				_ = s.Store.AddMonitorResult(m.ID, res)
+			sources := append([]string{""}, m.Sources...)
+			for _, src := range sources {
+				k := monKey{m.ID, src}
 				mu.Lock()
-				defer mu.Unlock()
-				if res.Up {
-					st.fails = 0
-				} else {
-					st.fails++
+				st := states[k]
+				if st == nil {
+					st = &monState{}
+					states[k] = st
 				}
-				var nowUp bool
-				switch {
-				case res.Up:
-					nowUp = true
-				case st.fails >= 2:
-					nowUp = false
-				default:
-					return // single failure: wait for confirmation
+				due := now.Sub(st.last) >= time.Duration(m.IntervalSec)*time.Second
+				if due {
+					st.last = now
 				}
-				if st.up != nil && *st.up != nowUp {
-					if nowUp {
-						s.emit(notify.Event{Kind: "alert.resolved", Title: m.Name + " is back up", Message: m.Target + " " + res.Detail + fmt.Sprintf(" (%d ms)", res.Ms)})
-					} else {
-						s.emit(notify.Event{Kind: "alert.opened", Title: m.Name + " is down", Message: m.Target + ": " + res.Detail, Severity: "critical"})
+				mu.Unlock()
+				if !due {
+					continue
+				}
+				go func(m store.Monitor, src string, st *monState) {
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					res, unknown := s.runCheck(ctx, m, src)
+					if unknown {
+						return
 					}
-					s.audit("system", "monitor."+map[bool]string{true: "up", false: "down"}[nowUp], m.Name, "success", res.Detail, "")
-				}
-				st.up = &nowUp
-				if res.CertDays != nil {
-					if *res.CertDays <= 14 && !st.certWarn {
-						st.certWarn = true
-						s.emit(notify.Event{Kind: "alert.opened", Title: fmt.Sprintf("TLS certificate for %s expires in %d days", m.Name, *res.CertDays), Message: m.Target, Severity: "warning"})
-					} else if *res.CertDays > 14 {
-						st.certWarn = false
-					}
-				}
-			}(m, st)
+					_ = s.Store.AddMonitorResult(m.ID, res)
+					mu.Lock()
+					defer mu.Unlock()
+					s.transition(m, src, st, res)
+					s.checkBurn(m, st)
+				}(m, src, st)
+			}
 		}
 	}
 }
 
+// transition updates state after a result and notifies on changes. Caller holds mu.
+func (s *Server) transition(m store.Monitor, src string, st *monState, res store.MonitorResult) {
+	if res.Up {
+		st.fails = 0
+	} else {
+		st.fails++
+	}
+	var nowUp bool
+	switch {
+	case res.Up:
+		nowUp = true
+	case st.fails >= 2:
+		nowUp = false
+	default:
+		return // single failure: wait for confirmation
+	}
+	where := ""
+	if src != "" {
+		where = " (from " + s.hostname(src) + ")"
+	}
+	if st.up != nil && *st.up != nowUp {
+		if nowUp {
+			go s.emit(notify.Event{Kind: "alert.resolved", Title: m.Name + " is back up" + where, Message: strings.TrimSpace(m.Target + " " + res.Detail)})
+		} else {
+			go s.emit(notify.Event{Kind: "alert.opened", Title: m.Name + " is down" + where, Message: strings.TrimSpace(m.Target + ": " + res.Detail), Severity: "critical"})
+		}
+		s.audit("system", "monitor."+map[bool]string{true: "up", false: "down"}[nowUp], m.Name+where, "success", res.Detail, "")
+	}
+	st.up = &nowUp
+	if res.CertDays != nil {
+		if *res.CertDays <= 14 && !st.certWarn {
+			st.certWarn = true
+			go s.emit(notify.Event{Kind: "alert.opened", Title: fmt.Sprintf("TLS certificate for %s expires in %d days", m.Name, *res.CertDays), Message: m.Target, Severity: "warning"})
+		} else if *res.CertDays > 14 {
+			st.certWarn = false
+		}
+	}
+}
+
+// ---------------------------------------------------------------- SLOs
+
+type sloView struct {
+	Target        float64  `json:"target"`
+	Uptime30d     *float64 `json:"uptime_30d"`
+	BudgetLeftPct *float64 `json:"budget_left_pct"` // 100 = untouched, <0 = exhausted
+	Burn1h        *float64 `json:"burn_1h"`         // multiple of the sustainable failure rate
+	Checks30d     int      `json:"checks_30d"`
+}
+
+// fastBurn is the multi-window burn-rate threshold from the Google SRE
+// workbook (2% of a 30-day budget consumed in one hour).
+const fastBurn = 14.4
+
+func (s *Server) slo(m store.Monitor, now time.Time) *sloView {
+	if m.SLO <= 0 {
+		return nil
+	}
+	v := &sloView{Target: m.SLO}
+	days, _ := s.Store.MonitorDaily(m.ID, now.Add(-30*24*time.Hour).Unix()/86400)
+	up, total := 0, 0
+	for _, d := range days {
+		up += d.Up
+		total += d.Total
+	}
+	v.Checks30d = total
+	allowed := 1 - m.SLO/100
+	if total > 0 {
+		u := float64(up) / float64(total) * 100
+		v.Uptime30d = &u
+		failed := 1 - float64(up)/float64(total)
+		left := (1 - failed/allowed) * 100
+		v.BudgetLeftPct = &left
+	}
+	res, _ := s.Store.MonitorResults(m.ID, now.Add(-time.Hour))
+	if len(res) >= 3 {
+		bad := 0
+		for _, r := range res {
+			if !r.Up {
+				bad++
+			}
+		}
+		b := float64(bad) / float64(len(res)) / allowed
+		v.Burn1h = &b
+	}
+	return v
+}
+
+func (s *Server) checkBurn(m store.Monitor, st *monState) {
+	v := s.slo(m, time.Now())
+	if v == nil || v.Burn1h == nil {
+		return
+	}
+	if *v.Burn1h >= fastBurn && !st.burnWarn {
+		st.burnWarn = true
+		go s.emit(notify.Event{Kind: "alert.opened", Severity: "warning", Title: "Error budget burning fast: " + m.Name,
+			Message: fmt.Sprintf("Failures in the last hour are %.0f× the rate the %.3g%% SLO allows; at this rate the 30-day budget is gone in about %.0f hours.", *v.Burn1h, m.SLO, 720 / *v.Burn1h)})
+	} else if *v.Burn1h < fastBurn/2 {
+		st.burnWarn = false
+	}
+}
+
+// ------------------------------------------------------------ heartbeats
+
+// lastFire returns the most recent cron time at or before t.
+func lastFire(expr string, t time.Time) (time.Time, error) {
+	sch, err := cronParser.Parse(expr)
+	if err != nil {
+		return time.Time{}, err
+	}
+	n1 := sch.Next(t)
+	period := sch.Next(n1).Sub(n1)
+	cur := t.Add(-2*period - time.Minute)
+	var last time.Time
+	for i := 0; i < 10000; i++ {
+		nx := sch.Next(cur)
+		if nx.After(t) || nx.IsZero() {
+			break
+		}
+		last, cur = nx, nx
+	}
+	return last, nil
+}
+
+// heartbeatDeadline returns when the latest expected ping became overdue.
+func heartbeatDeadline(m store.Monitor, lastPing, firstSeen, now time.Time) (overdueSince time.Time, overdue bool) {
+	grace := time.Duration(m.Config.GraceSec) * time.Second
+	if m.Config.Cron != "" {
+		fire, err := lastFire(m.Config.Cron, now.Add(-grace))
+		if err != nil || fire.IsZero() || fire.Before(firstSeen) {
+			return time.Time{}, false
+		}
+		if lastPing.Before(fire.Add(-time.Minute)) {
+			return fire.Add(grace), true
+		}
+		return time.Time{}, false
+	}
+	ref := lastPing
+	if ref.IsZero() {
+		ref = firstSeen
+	}
+	due := ref.Add(time.Duration(m.IntervalSec)*time.Second + grace)
+	return due, now.After(due)
+}
+
+func (s *Server) evalHeartbeat(m store.Monitor, st *monState, mu *sync.Mutex, now time.Time) {
+	last, _ := s.Store.LastMonitorResult(m.ID)
+	var lastPing time.Time
+	if last != nil {
+		if last.Detail == missedDetail {
+			// Already recorded as missed; find the real last ping for the deadline.
+			if res, _ := s.Store.MonitorResults(m.ID, now.Add(-32*24*time.Hour)); len(res) > 0 {
+				for i := len(res) - 1; i >= 0; i-- {
+					if res[i].Detail != missedDetail {
+						lastPing = time.Unix(res[i].TS, 0)
+						break
+					}
+				}
+			}
+		} else {
+			lastPing = time.Unix(last.TS, 0)
+		}
+	}
+	mu.Lock()
+	if !lastPing.IsZero() && lastPing.Before(st.firstSeen) {
+		st.firstSeen = lastPing
+	}
+	first := st.firstSeen
+	mu.Unlock()
+	since, overdue := heartbeatDeadline(m, lastPing, first, now)
+	if !overdue || (last != nil && last.Detail == missedDetail && last.TS >= since.Unix()) {
+		return
+	}
+	_ = s.Store.AddMonitorResult(m.ID, store.MonitorResult{TS: now.Unix(), Detail: missedDetail})
+	if last == nil || last.Up { // only notify on the up -> down edge
+		msg := "No heartbeat received; one was expected by " + since.UTC().Format("2006-01-02 15:04 MST") + "."
+		go s.emit(notify.Event{Kind: "alert.opened", Title: m.Name + " missed its heartbeat", Message: msg, Severity: "critical"})
+		s.audit("system", "monitor.down", m.Name, "success", "missed heartbeat", "")
+	}
+}
+
+const missedDetail = "missed heartbeat"
+
+func newPushToken() (token, hash string) {
+	b := make([]byte, 32)
+	rand.Read(b)
+	token = base64.RawURLEncoding.EncodeToString(b)
+	return token, pushHash(token)
+}
+
+func pushHash(token string) string {
+	h := sha256.Sum256([]byte("raynodes-push:" + token))
+	return hex.EncodeToString(h[:])
+}
+
+var pushLimiter = struct {
+	sync.Mutex
+	last map[int64]time.Time
+}{last: map[int64]time.Time{}}
+
+// handlePush receives heartbeats: GET/POST /api/push/{token}?status=up|down&msg=…
+// Unauthenticated by design; the 256-bit token is the credential and only
+// its hash is stored.
+func (s *Server) handlePush(w http.ResponseWriter, r *http.Request) {
+	tok := r.PathValue("token")
+	if len(tok) != 43 {
+		writeErr(w, 404, "unknown heartbeat")
+		return
+	}
+	m, err := s.Store.MonitorByPushHash(pushHash(tok))
+	if err != nil || m == nil || m.Kind != "push" {
+		writeErr(w, 404, "unknown heartbeat")
+		return
+	}
+	pushLimiter.Lock()
+	if time.Since(pushLimiter.last[m.ID]) < 2*time.Second {
+		pushLimiter.Unlock()
+		writeErr(w, 429, "too many heartbeats")
+		return
+	}
+	pushLimiter.last[m.ID] = time.Now()
+	pushLimiter.Unlock()
+	if !m.Enabled {
+		writeJSON(w, 200, map[string]any{"ok": true, "paused": true})
+		return
+	}
+	q := r.URL.Query()
+	st := strings.ToLower(q.Get("status"))
+	up := st == "" || st == "up" || st == "ok" || st == "success"
+	if !up && st != "down" && st != "fail" && st != "error" {
+		writeErr(w, 400, "status must be up or down")
+		return
+	}
+	msg := redact.Truncate(redact.String(sanitizeLabel(q.Get("msg"))), 200)
+	if msg == "" {
+		msg = map[bool]string{true: "heartbeat received", false: "job reported failure"}[up]
+	}
+	ms, _ := strconv.ParseInt(q.Get("ms"), 10, 64)
+	if ms < 0 || ms > 86400000 {
+		ms = 0
+	}
+	res := store.MonitorResult{TS: time.Now().Unix(), Up: up, Ms: ms, Detail: msg}
+	if err := s.Store.AddMonitorResult(m.ID, res); err != nil {
+		writeErr(w, 500, "internal error")
+		return
+	}
+	select {
+	case s.pushEvents <- pushEvent{m: *m, res: res}:
+	default: // notifier busy; the stored result still counts
+	}
+	writeJSON(w, 200, map[string]bool{"ok": true})
+}
+
+type pushEvent struct {
+	m   store.Monitor
+	res store.MonitorResult
+}
+
+// ------------------------------------------------------------------ API
+
+type locationView struct {
+	Source   string               `json:"source"`
+	Hostname string               `json:"hostname"`
+	Last     *store.MonitorResult `json:"last"`
+	Uptime24 *float64             `json:"uptime_24h"`
+	AvgMs    int64                `json:"avg_ms"`
+}
+
 type monitorView struct {
 	store.Monitor
-	Up       *bool                 `json:"up"`
-	Last     *store.MonitorResult  `json:"last"`
-	Uptime24 *float64              `json:"uptime_24h"`
-	Uptime7d *float64              `json:"uptime_7d"`
-	AvgMs    int64                 `json:"avg_ms"`
-	Recent   []store.MonitorResult `json:"recent"`
+	Up        *bool                 `json:"up"`
+	Last      *store.MonitorResult  `json:"last"`
+	Uptime24  *float64              `json:"uptime_24h"`
+	Uptime7d  *float64              `json:"uptime_7d"`
+	AvgMs     int64                 `json:"avg_ms"`
+	Recent    []store.MonitorResult `json:"recent"`
+	Locations []locationView        `json:"locations"`
+	SLO       *sloView              `json:"slo_status,omitempty"`
+	PushURL   string                `json:"push_url,omitempty"` // only right after creation/rotation
 }
 
 func (s *Server) handleMonitors(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
@@ -234,46 +501,84 @@ func (s *Server) handleMonitors(w http.ResponseWriter, r *http.Request, rc *reqC
 	out := []monitorView{}
 	now := time.Now()
 	for _, m := range ms {
-		v := monitorView{Monitor: m, Recent: []store.MonitorResult{}}
-		res, _ := s.Store.MonitorResults(m.ID, now.Add(-7*24*time.Hour))
-		var up7, n7, up24, n24, sumMs int
-		for _, x := range res {
-			n7++
-			if x.Up {
-				up7++
-			}
-			if x.TS >= now.Add(-24*time.Hour).Unix() {
-				n24++
-				sumMs += int(x.Ms)
-				if x.Up {
-					up24++
-				}
-			}
-		}
-		if n7 > 0 {
-			p := float64(up7) / float64(n7) * 100
-			v.Uptime7d = &p
-			last := res[len(res)-1]
-			v.Last, v.Up = &last, &last.Up
-			k := len(res) - 60
-			if k < 0 {
-				k = 0
-			}
-			v.Recent = res[k:]
-		}
-		if n24 > 0 {
-			p := float64(up24) / float64(n24) * 100
-			v.Uptime24, v.AvgMs = &p, int64(sumMs/n24)
-		}
-		out = append(out, v)
+		out = append(out, s.monitorView(m, now))
 	}
 	writeJSON(w, 200, out)
+}
+
+func (s *Server) monitorView(m store.Monitor, now time.Time) monitorView {
+	v := monitorView{Monitor: m, Recent: []store.MonitorResult{}, Locations: []locationView{}}
+	sources := []string{""}
+	if m.Kind != "push" {
+		sources = append(sources, m.Sources...)
+	}
+	stats, _ := s.Store.MonitorStats(m.ID, now.Add(-24*time.Hour))
+	by := map[string]store.SourceStat{}
+	var up24, n24 int
+	var ms24 int64
+	for _, x := range stats {
+		by[x.Source] = x
+		up24 += x.Up
+		n24 += x.Total
+		ms24 += x.MsSum
+	}
+	if n24 > 0 {
+		p := float64(up24) / float64(n24) * 100
+		v.Uptime24, v.AvgMs = &p, ms24/int64(n24)
+	}
+	// 7 days from the daily rollup (today's partial day included).
+	if days, _ := s.Store.MonitorDaily(m.ID, now.Add(-6*24*time.Hour).Unix()/86400); len(days) > 0 {
+		up, total := 0, 0
+		for _, d := range days {
+			up += d.Up
+			total += d.Total
+		}
+		if total > 0 {
+			p := float64(up) / float64(total) * 100
+			v.Uptime7d = &p
+		}
+	}
+	allUp, any := true, false
+	for _, src := range sources {
+		lv := locationView{Source: src, Hostname: s.hostname(src)}
+		var last []store.MonitorResult
+		if src == "" {
+			last, _ = s.Store.MonitorRecent(m.ID, "", 60)
+			v.Recent = last
+		} else {
+			last, _ = s.Store.MonitorRecent(m.ID, src, 1)
+		}
+		if len(last) > 0 {
+			l := last[len(last)-1]
+			lv.Last = &l
+			any = true
+			if !l.Up {
+				allUp = false
+			}
+			if v.Last == nil || l.TS > v.Last.TS {
+				v.Last = &l
+			}
+		}
+		if x, ok := by[src]; ok && x.Total > 0 {
+			p := float64(x.Up) / float64(x.Total) * 100
+			lv.Uptime24, lv.AvgMs = &p, x.MsSum/int64(x.Total)
+		}
+		if m.Kind != "push" {
+			v.Locations = append(v.Locations, lv)
+		}
+	}
+	if any {
+		v.Up = &allUp
+	}
+	v.SLO = s.slo(m, now)
+	return v
 }
 
 func (s *Server) handleMonitorSave(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	var req struct {
 		store.Monitor
-		Delete bool `json:"delete"`
+		Delete      bool `json:"delete"`
+		RotateToken bool `json:"rotate_token"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -287,31 +592,93 @@ func (s *Server) handleMonitorSave(w http.ResponseWriter, r *http.Request, rc *r
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}
-	if err := validMonitor(&req.Monitor); err != nil {
+	m := req.Monitor
+	var existing *store.Monitor
+	if m.ID != 0 {
+		var err error
+		if existing, err = s.Store.Monitor(m.ID); err != nil || existing == nil {
+			writeErr(w, 404, "no such monitor")
+			return
+		}
+		m.PushHash = existing.PushHash
+	}
+	if err := s.validMonitor(&m); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if ms, _ := s.Store.Monitors(); req.ID == 0 && len(ms) >= 200 {
+	if ms, _ := s.Store.Monitors(); m.ID == 0 && len(ms) >= 200 {
 		writeErr(w, 400, "at most 200 monitors")
 		return
 	}
-	if err := s.Store.SaveMonitor(&req.Monitor); err != nil {
+	token := ""
+	if m.Kind == "push" && (m.PushHash == "" || req.RotateToken) {
+		token, m.PushHash = newPushToken()
+	} else if m.Kind != "push" {
+		m.PushHash = ""
+	}
+	if err := s.Store.SaveMonitor(&m); err != nil {
 		writeErr(w, 500, "internal error")
 		return
 	}
-	s.audit(rc.user.Username, "monitor.save", req.Name, "success", req.Kind+" "+truncate(req.Target, 200), rc.ip)
-	writeJSON(w, 200, req.Monitor)
+	detail := m.Kind + " " + truncate(m.Target, 200)
+	if len(m.Sources) > 0 {
+		detail += " from " + strings.Join(m.Sources, ",")
+	}
+	s.audit(rc.user.Username, "monitor.save", m.Name, "success", detail, rc.ip)
+	v := s.monitorView(m, time.Now())
+	if token != "" {
+		v.PushURL = s.cfg.PublicOrigin + "/api/push/" + token
+	}
+	writeJSON(w, 200, v)
 }
 
-// handleMonitorTest runs a check once without saving it.
+// handleMonitorTest runs a check once without saving it, from the
+// controller and every chosen location.
 func (s *Server) handleMonitorTest(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	var m store.Monitor
 	if !decode(w, r, &m) {
 		return
 	}
-	if err := validMonitor(&m); err != nil {
+	if m.Kind == "push" {
+		writeErr(w, 400, "heartbeat monitors are tested by sending a heartbeat")
+		return
+	}
+	if err := s.validMonitor(&m); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 200, probe(r.Context(), m))
+	out := []store.MonitorResult{}
+	for _, src := range append([]string{""}, m.Sources...) {
+		res, unknown := s.runCheck(r.Context(), m, src)
+		if unknown {
+			res = store.MonitorResult{TS: time.Now().Unix(), Source: src, Detail: "location offline"}
+		}
+		out = append(out, res)
+	}
+	writeJSON(w, 200, out)
+}
+
+// RunPushEvents applies heartbeat state transitions (pings arrive on HTTP
+// goroutines; state lives with the uptime loop's notifier).
+func (s *Server) runPushEvents(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case e := <-s.pushEvents:
+			res, _ := s.Store.MonitorResults(e.m.ID, time.Now().Add(-32*24*time.Hour))
+			wasUp := true
+			if len(res) >= 2 {
+				wasUp = res[len(res)-2].Up
+			}
+			if wasUp != e.res.Up {
+				if e.res.Up {
+					go s.emit(notify.Event{Kind: "alert.resolved", Title: e.m.Name + " is back up", Message: e.res.Detail})
+				} else {
+					go s.emit(notify.Event{Kind: "alert.opened", Title: e.m.Name + " reported a failure", Message: e.res.Detail, Severity: "critical"})
+				}
+				s.audit("system", "monitor."+map[bool]string{true: "up", false: "down"}[e.res.Up], e.m.Name, "success", e.res.Detail, "")
+			}
+		}
+	}
 }

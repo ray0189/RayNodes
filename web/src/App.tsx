@@ -13,11 +13,18 @@ import { UptimePage } from './pages/Uptime'
 import { LogsPage } from './pages/Logs'
 import { SecurityPage } from './pages/Security'
 import { SettingsPage } from './pages/Settings'
+import { StatusPublic } from './pages/StatusPublic'
 
 const NAV = [['overview', 'Overview'], ['devices', 'Devices'], ['terminal', 'Terminal'], ['docker', 'Docker'], ['files', 'Files'], ['services', 'Services'], ['networking', 'Networking'], ['automation', 'Automation'], ['uptime', 'Uptime'], ['logs', 'Logs'], ['alerts', 'Alerts'], ['security', 'Security'], ['settings', 'Settings']] as const
 type Page = (typeof NAV)[number][0]
 
 export default function App() {
+  const pub = location.pathname.match(/^\/status\/([a-z0-9-]{2,40})\/?$/)
+  if (pub) return <StatusPublic slug={pub[1]} />
+  return <ConsoleApp />
+}
+
+function ConsoleApp() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
   const [page, setPage] = useState<Page>(() => (location.hash.slice(1) as Page) || 'overview')
   const refreshMe = useCallback(() => api<Me>('GET', '/api/me').then(m => { setCsrf(m.csrf); setMe(m) }).catch(() => setMe(null)), [])

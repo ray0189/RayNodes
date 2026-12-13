@@ -1,7 +1,13 @@
 package ops
 
 import (
+	"encoding/json"
+	"net"
+	"runtime"
+	"time"
+
 	"context"
+	"github.com/raynodes/raynodes/probe"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,5 +97,50 @@ func TestLogPolicyCeiling(t *testing.T) {
 	}
 	if (Policy{}).Allows("logs") {
 		t.Fatal("log collection must be opt-in")
+	}
+}
+
+func TestNetProbePolicy(t *testing.T) {
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	args, _ := json.Marshal(map[string]any{"kind": "tcp", "target": ln.Addr().String()})
+	if (Policy{}).Allows("probe") {
+		t.Fatal("probing must be off by default")
+	}
+	e := &Executor{Policy: Policy{ProbeAllow: []string{"10.0.0.0/8"}}}
+	r, err := netProbe(context.Background(), e, args)
+	if err != nil || r.(probe.Result).Up {
+		t.Fatalf("outside allow list: %+v %v", r, err)
+	}
+	e.Policy.ProbeAllow = []string{"127.0.0.0/8"}
+	if r, err := netProbe(context.Background(), e, args); err != nil || !r.(probe.Result).Up {
+		t.Fatalf("inside allow list: %+v %v", r, err)
+	}
+	bad, _ := json.Marshal(map[string]any{"target": "-f/etc/passwd"})
+	if _, err := netTrace(context.Background(), e, bad); err == nil {
+		t.Fatal("option injection accepted")
+	}
+}
+
+func TestTracePathLoopback(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	start := time.Now()
+	hops, err := tracePath(context.Background(), net.ParseIP("127.0.0.1"), 10, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hops) != 1 || hops[0].Addr != "127.0.0.1" || hops[0].Ms == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("%+v", hops)
 	}
 }

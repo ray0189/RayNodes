@@ -35,6 +35,9 @@ type Policy struct {
 	// controller. Off unless set on the node.
 	CollectLogs    bool `json:"collect_logs,omitempty"`
 	LogMinPriority *int `json:"log_min_priority,omitempty"` // 0 emerg … 7 debug; default 4 (warning)
+	// ProbeAllow lists CIDRs/IPs this node may run synthetic checks against.
+	// Empty disables probing from this node.
+	ProbeAllow []string `json:"probe_allow,omitempty"`
 }
 
 func (p Policy) Allows(cap string) bool {
@@ -55,6 +58,8 @@ func (p Policy) Allows(cap string) bool {
 		return p.AllowAdmin
 	case protocol.CapLogs:
 		return p.CollectLogs
+	case protocol.CapProbe:
+		return len(p.ProbeAllow) > 0
 	}
 	return false
 }

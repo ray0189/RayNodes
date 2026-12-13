@@ -21,11 +21,11 @@ independently in Go and TypeScript. No source code is copied from them.
 | 8 | Anomaly detection | Missing | Static threshold rules | Baselines by time of day and day of week | D |
 | 9 | Capacity forecasting | Missing | n/a | Trend forecasts with uncertainty, refused when there is too little data | D |
 | 10 | Incident correlation and root cause | Missing | Separate alerts | A deterministic correlation engine with evidence and confidence levels | D |
-| 11 | Network monitoring (SNMPv3, loss, jitter, paths) | Missing | Per-node controller round-trip latency | ICMP/TCP loss and jitter, traceroute paths, SNMPv3 limited to authorised ranges | C |
-| 12 | Multi-node synthetic monitoring | Missing | Checks run from the controller only | Run probes from chosen nodes; compare results by location | C |
-| 13 | DNS, ICMP, WebSocket, JSON, push, cron and database monitors | Partial | HTTP(S), keyword and TCP checks | DNS, ICMP, WebSocket, JSON-path, push/heartbeat, cron schedules, database ping | C |
-| 14 | Status pages and SLOs | Missing | n/a | Opt-in public status page (no internal details shown), SLOs with error budgets | C |
-| 15 | Backup and job heartbeats | Partial | Scheduled-task history | Healthchecks-style ping URLs with grace periods | C |
+| 11 | Network monitoring (SNMPv3, loss, jitter, paths) | Done in C except SNMPv3 (deferred) | Per-node controller round-trip latency | ICMP/TCP loss and jitter, traceroute paths, SNMPv3 limited to authorised ranges | C |
+| 12 | Multi-node synthetic monitoring | Done in C | Checks run from the controller only | Run probes from chosen nodes; compare results by location | C |
+| 13 | DNS, ICMP, WebSocket, JSON, push, cron and database monitors | Done in C | HTTP(S), keyword and TCP checks | DNS, ICMP, WebSocket, JSON-path, push/heartbeat, cron schedules, database ping | C |
+| 14 | Status pages and SLOs | Done in C | n/a | Opt-in public status page (no internal details shown), SLOs with error budgets | C |
+| 15 | Backup and job heartbeats | Done in C | Scheduled-task history | Healthchecks-style ping URLs with grace periods | C |
 | 16 | Alert grouping, deduplication, inhibition, escalation, maintenance | Partial | One open alert per rule and node; resolve notifications | Grouping, inhibition (a node is offline, so its other alerts are suppressed), escalation, maintenance windows | D |
 | 17 | Prometheus / OpenTelemetry | Missing | n/a | Authenticated `/metrics` export; optional OTLP ingest | E |
 | 18 | eBPF APM and dependency discovery | Missing | n/a | Opt-in privileged collector; connection-level service map | E |
@@ -188,3 +188,34 @@ Measured on Ubuntu 24.04 containers with an 8-core arm64 host:
 - Application integrations (UniFi, Proxmox, databases and so on) are planned for Phase F.
 - Logs from files outside the journal are planned for later. Containers using the `journald` log driver are already collected, labelled `container:<name>`.
 - cgroup v1 hosts are not supported for container metrics; they get none.
+
+
+## Phase C results (v0.6.0)
+
+### What was built
+
+- **Shared probe package** (`probe/`) used by the controller and nodes: HTTP(S) status, keyword, JSON path, TCP, DNS (A/AAAA/CNAME/MX/TXT/NS, optional resolver and expected answer), ICMP ping (loss, average latency, jitter), WebSocket handshake, and database handshakes for PostgreSQL, MySQL/MariaDB and Redis. The database checks only confirm that the server answers its protocol greeting; no credentials are sent and no queries are run.
+- **SSRF and DNS-rebinding defence.** Every connection goes through a guard that sees the IP address actually dialled, after DNS resolution and on every redirect. Controller checks refuse loopback, link-local (including 169.254.169.254 and fd00:ec2::254), unspecified and multicast addresses. Private LAN ranges are still allowed. *Behaviour change:* a monitor that targets `localhost` on the controller now reports "destination not allowed". Use the host's LAN address instead.
+- **Checks from nodes** (`net.probe`, `net.trace`, new capability `probe`). Probing is off unless the node's own `/etc/raynodes/agent.json` lists `probe_allow` CIDRs. The node enforces this list on every dialled address, whatever the controller asks. Probes run in the unprivileged agent: ICMP uses unprivileged ping sockets, and path tracing uses UDP with rising TTL and `IP_RECVERR` (no raw sockets, no root). The UI shows each location's status, latency, loss and jitter, with a "Trace path" action.
+- **Heartbeats.** Push URLs carry a 256-bit token, and only its SHA-256 hash is stored. The URL is shown once and can be rotated. Each heartbeat monitor is limited to one ping every 2 s. A job can report `?status=down&msg=…`; the message is redacted. A heartbeat is expected either every N seconds or on a cron schedule, with a grace period. A missed heartbeat raises one alert, not a stream of them.
+- **SLOs.** Each monitor can have a 30-day target. The UI shows the remaining error budget. A burn-rate alert fires when failures over one hour reach 14.4 times the sustainable rate (the multi-window threshold from the Google SRE workbook). A daily rollup keeps 400 days of history; raw results are kept for 7 days.
+- **Public status pages** at `/status/{slug}`. They are opt-in and unauthenticated, and responses are cached for 30 s. They show only each monitor's public name, its current state and 90 daily uptime bars. They never show targets, IP addresses, error text or probe locations; a test enforces this.
+
+### Measured on real Linux (Docker network, non-root)
+
+- 200 monitors (the cap) checked every 20 s from the controller and two nodes: controller about 1% CPU and 41 MB, agents about 1% CPU and 18–25 MB RSS. Node ops answered in 44–76 ms during the load.
+- netem on one node (38 ± 9 ms delay, 4% loss) was reported only for that location (for example 10% loss, 44.5 ms, 6.3 ms jitter) while the other node showed 0.4 ms.
+- Scale test (`go test -tags scale -run TestMonitorListScale ./controller/server`): with 6,048,000 stored results (200 monitors × 3 locations × 7 days at one per minute), the full monitor list is computed in 0.92 s.
+- Ping latency is no longer reported for runs where every packet was lost (it used to record the elapsed time).
+- Path tracing finishes in about 5 s, even when routers don't reply.
+- A v0.5.0 database upgraded with its monitors and history intact; the daily rollup is backfilled from existing results.
+
+### Bugs found by real-system testing (fixed before release)
+
+- `tracepath` buffers its output and needed about 57 s when hops don't reply, so the first version returned no hops. It was replaced by a native trace with per-hop deadlines.
+- The monitor list read 7 days of raw rows for every monitor on each poll. It now uses SQL aggregates, a per-location index and the daily rollup.
+
+### Not in this phase
+
+- **SNMPv3** is not implemented. It needs a vetted SNMP library and credential storage, and it is planned for a later phase. Nothing in the UI claims SNMP support.
+- Custom domains and incident write-ups on status pages.

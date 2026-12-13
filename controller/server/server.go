@@ -54,17 +54,18 @@ type Config struct {
 }
 
 type Server struct {
-	emitHook func(notify.Event) // tests only
-	cfg      Config
-	now      func() time.Time
-	log      *slog.Logger
-	Store    *store.Store
-	CA       *pki.CA
-	certs    *pki.ServerCertSource
-	pairing  *pairing.Manager
-	hub      *hub
-	agentTLS *tls.Config
-	enrolTLS *tls.Config
+	emitHook   func(notify.Event) // tests only
+	pushEvents chan pushEvent
+	cfg        Config
+	now        func() time.Time
+	log        *slog.Logger
+	Store      *store.Store
+	CA         *pki.CA
+	certs      *pki.ServerCertSource
+	pairing    *pairing.Manager
+	hub        *hub
+	agentTLS   *tls.Config
+	enrolTLS   *tls.Config
 
 	loginLim, reauthLim, lookupLim, pairFailGlobal, enrolLim, connectLim, fwdLim *auth.Limiter
 
@@ -111,7 +112,8 @@ func New(cfg Config) (*Server, error) {
 	}
 	n := cfg.Now
 	s := &Server{
-		cfg: cfg, now: n, log: cfg.Logger, Store: st, CA: ca,
+		pushEvents: make(chan pushEvent, 256),
+		cfg:        cfg, now: n, log: cfg.Logger, Store: st, CA: ca,
 		certs:          pki.NewServerCertSource(ca),
 		pairing:        pairing.NewManager(n),
 		hub:            newHub(),
@@ -136,6 +138,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.RunMaintenance(ctx)
 	go s.RunAlerts(ctx, 30*time.Second)
 	go s.RunUptime(ctx)
+	go s.runPushEvents(ctx)
 	go s.RunRollups(ctx, time.Minute)
 	go s.RunLogRetention(ctx, 10*time.Minute)
 	go s.RunCollectors(ctx)
@@ -158,7 +161,7 @@ func (s *Server) RunMaintenance(ctx context.Context) {
 		_ = s.Store.PruneMetrics(now.Add(-s.retention()))
 		_ = s.Store.PruneSessions(now)
 		_ = s.Store.PurgeEnrolTokens(now)
-		_ = s.Store.PurgeMonitorResults(now.Add(-30 * 24 * time.Hour))
+		_ = s.Store.PurgeMonitorResults(now.Add(-7 * 24 * time.Hour)) // daily rollups keep 400 days
 		select {
 		case <-ctx.Done():
 			return
@@ -189,6 +192,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/monitors", s.authed("viewer", s.handleMonitors))
 	mux.HandleFunc("POST /api/monitors", s.authed("admin", s.handleMonitorSave))
 	mux.HandleFunc("POST /api/monitors/test", s.authed("admin", s.handleMonitorTest))
+	mux.HandleFunc("GET /api/push/{token}", s.handlePush)
+	mux.HandleFunc("POST /api/push/{token}", s.handlePush)
+	mux.HandleFunc("GET /api/status-pages", s.authed("viewer", s.handleStatusPages))
+	mux.HandleFunc("POST /api/status-pages", s.authed("admin", s.handleStatusPageSave))
+	mux.HandleFunc("GET /api/public/status/{slug}", s.handlePublicStatus)
 	mux.HandleFunc("POST /api/nodes/update-agents", s.authed("admin", s.handleUpdateAgents))
 	mux.HandleFunc("GET /api/notify/channels", s.authed("admin", s.handleNotifyList))
 	mux.HandleFunc("POST /api/notify/channels", s.authed("admin", s.handleNotifySave))

@@ -15,9 +15,12 @@ const (
 	// CapLogs covers continuous log collection. It is granted only by the
 	// node policy (collect_logs) and is never invoked by the controller.
 	CapLogs = "logs"
+	// CapProbe allows synthetic checks from the node, only to destinations
+	// inside the node policy's probe_allow ranges.
+	CapProbe = "probe"
 )
 
-var AllCaps = []string{CapMonitor, CapTerminal, CapDocker, CapFiles, CapPackages, CapNetwork, CapAdmin, CapLogs}
+var AllCaps = []string{CapMonitor, CapTerminal, CapDocker, CapFiles, CapPackages, CapNetwork, CapAdmin, CapLogs, CapProbe}
 
 const StreamOp = "op"
 
@@ -62,6 +65,8 @@ var Ops = map[string]OpSpec{
 	"docker.ps":            {Cap: CapDocker},
 	"docker.meta":          {Cap: CapDocker, Internal: true},
 	"sys.listeners":        {Cap: CapMonitor},
+	"net.probe":            {Cap: CapProbe},
+	"net.trace":            {Cap: CapProbe},
 	"logs.collect":         {Cap: CapLogs, Stream: true, Internal: true},
 	"docker.inspect":       {Cap: CapDocker},
 	"docker.stats":         {Cap: CapDocker},

@@ -148,6 +148,35 @@ var migrations = []string{
 	CREATE TRIGGER logs_ad AFTER DELETE ON logs BEGIN
 		INSERT INTO logs_fts(logs_fts, rowid, msg) VALUES('delete', old.id, old.msg);
 	END;`,
+	// 8: monitor types, probe locations, SLOs, heartbeats, status pages
+	`ALTER TABLE monitors ADD COLUMN config TEXT NOT NULL DEFAULT '{}';
+	ALTER TABLE monitors ADD COLUMN sources TEXT NOT NULL DEFAULT '';
+	ALTER TABLE monitors ADD COLUMN slo REAL NOT NULL DEFAULT 0;
+	ALTER TABLE monitors ADD COLUMN public_name TEXT NOT NULL DEFAULT '';
+	ALTER TABLE monitors ADD COLUMN push_hash TEXT NOT NULL DEFAULT '';
+	CREATE UNIQUE INDEX monitors_push ON monitors(push_hash) WHERE push_hash != '';
+	ALTER TABLE monitor_results ADD COLUMN source TEXT NOT NULL DEFAULT '';
+	ALTER TABLE monitor_results ADD COLUMN loss REAL;
+	ALTER TABLE monitor_results ADD COLUMN jitter REAL;
+	CREATE INDEX monitor_results_src ON monitor_results(monitor_id, source, ts);
+	CREATE TABLE monitor_daily(
+		monitor_id INTEGER NOT NULL,
+		day INTEGER NOT NULL,
+		up INTEGER NOT NULL,
+		total INTEGER NOT NULL,
+		ms_sum INTEGER NOT NULL,
+		PRIMARY KEY(monitor_id, day)
+	) WITHOUT ROWID;
+	INSERT INTO monitor_daily(monitor_id,day,up,total,ms_sum)
+		SELECT monitor_id, ts/86400, SUM(up), COUNT(*), SUM(ms) FROM monitor_results GROUP BY monitor_id, ts/86400;
+	CREATE TABLE status_pages(
+		id INTEGER PRIMARY KEY,
+		slug TEXT UNIQUE NOT NULL,
+		title TEXT NOT NULL,
+		monitors TEXT NOT NULL DEFAULT '[]',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		created_at INTEGER NOT NULL
+	);`,
 }
 
 func Open(path string) (*Store, error) {

@@ -6,6 +6,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/raynodes/raynodes/controller/server"
+	"github.com/raynodes/raynodes/probe"
 )
 
 func TestUptimeMonitors(t *testing.T) {
@@ -21,6 +24,8 @@ func TestUptimeMonitors(t *testing.T) {
 	closed := ln.Addr().String()
 	ln.Close()
 	e := newEnv(t)
+	server.ControllerProbeGuard = func(net.IP) error { return nil }
+	t.Cleanup(func() { server.ControllerProbeGuard = probe.ControllerGuard })
 	type res struct {
 		Up     bool
 		Detail string
@@ -39,9 +44,10 @@ func TestUptimeMonitors(t *testing.T) {
 		{map[string]any{"name": "a", "kind": "tcp", "target": closed}, false, ""},
 	}
 	for i, c := range cases {
-		var r res
-		if code := e.call("POST", "/api/monitors/test", c.m, &r); code != 200 || r.Up != c.up || !strings.Contains(r.Detail, c.in) {
-			t.Errorf("case %d: code %d %+v", i, code, r)
+		var rs []res
+		code := e.call("POST", "/api/monitors/test", c.m, &rs)
+		if code != 200 || len(rs) != 1 || rs[0].Up != c.up || !strings.Contains(rs[0].Detail, c.in) {
+			t.Errorf("case %d: code %d %+v", i, code, rs)
 		}
 	}
 	for _, bad := range []map[string]any{
