@@ -10,10 +10,12 @@
 set -euo pipefail
 umask 077
 
-REPO="${RAYNODES_REPO:-raynodes/raynodes}"
+REPO="${RAYNODES_REPO:-ray0189/RayNodes}"
 VERSION="${RAYNODES_VERSION:-latest}"
 # Release signing public key (Ed25519, PEM). Generated with deployment/gen-release-key.sh.
-RELEASE_PUBKEY='__RAYNODES_RELEASE_PUBKEY__'
+RELEASE_PUBKEY='-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAdzCUm+QwV529aMF+to7IDdqDZDpQ5Se2kf7abUIcGcs=
+-----END PUBLIC KEY-----'
 
 PREFIX=/opt/raynodes
 BIN=/usr/local/bin
