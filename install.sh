@@ -109,9 +109,14 @@ networks:
 YML
   echo "$AGENT_URL" > "$PREFIX/host/agent_url"
   (cd "$PREFIX/host" && compose build -q && compose run --rm controller fingerprint >/dev/null)
-  say ""; say "Create the initial administrator:"
-  read -rp "Admin username [admin]: " ADMIN; ADMIN="${ADMIN:-admin}"
-  (cd "$PREFIX/host" && compose run --rm -it controller admin create --username "$ADMIN")
+  if [ -s "$PREFIX/host/data/raynodes.db" ]; then
+    # Re-run on an existing install: keep users, CA and devices exactly as they are.
+    say ""; say "Existing controller data found; keeping current users, devices and CA."
+  else
+    say ""; say "Create the initial administrator:"
+    read -rp "Admin username [admin]: " ADMIN; ADMIN="${ADMIN:-admin}"
+    (cd "$PREFIX/host" && compose run --rm -it controller admin create --username "$ADMIN")
+  fi
   (cd "$PREFIX/host" && compose up -d)
   FP="$(cd "$PREFIX/host" && compose run --rm controller fingerprint | tr -d '\r')"
   cat <<TXT
