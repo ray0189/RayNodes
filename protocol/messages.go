@@ -3,6 +3,7 @@ package protocol
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -16,6 +17,11 @@ const (
 	MaxControlFrame = 64 << 10
 	StreamHello     = "hello"
 	StreamMetrics   = "metrics"
+	// StreamMetrics2 carries acknowledged batches of detailed samples
+	// (agent -> controller) and control messages (controller -> agent).
+	StreamMetrics2  = "metrics2"
+	MaxMetricsFrame = 1 << 20
+	MaxBatchSamples = 120
 	StreamRenew     = "renew"
 )
 
@@ -115,3 +121,19 @@ type nopLogger struct{}
 func (nopLogger) Print(...any)          {}
 func (nopLogger) Printf(string, ...any) {}
 func (nopLogger) Println(...any)        {}
+
+// MetricsBatch is sent by the agent. Samples are collect.Sample JSON objects.
+// AgentNow is the agent clock at send time, used only to correct skew.
+type MetricsBatch struct {
+	Seq      uint64            `json:"seq"` // sequence number of the last sample in the batch
+	FirstSeq uint64            `json:"first_seq"`
+	AgentNow time.Time         `json:"agent_now"`
+	Interval int               `json:"interval"` // normal sampling interval, seconds
+	Samples  []json.RawMessage `json:"samples"`
+}
+
+// MetricsCtl is sent by the controller: acknowledgement and live mode.
+type MetricsCtl struct {
+	Ack     uint64 `json:"ack,omitempty"`
+	LiveFor int    `json:"live_for,omitempty"` // seconds of 1 s sampling requested (<=120)
+}

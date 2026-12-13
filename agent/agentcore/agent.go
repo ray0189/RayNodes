@@ -37,9 +37,12 @@ type Config struct {
 	CAFingerprint   string        `json:"ca_fingerprint"`
 	StateDir        string        `json:"state_dir"`
 	MetricsInterval time.Duration `json:"-"`
-	MetricsSeconds  int           `json:"metrics_interval_seconds"`
-	BandwidthLimit  int           `json:"bandwidth_limit_bytes_per_sec"`
-	Policy          Policy        `json:"policy"`
+	telemetry       *Telemetry
+	// OfflineSampleEvery thins samples kept while disconnected (default 30 s).
+	OfflineSampleEvery time.Duration `json:"-"`
+	MetricsSeconds     int           `json:"metrics_interval_seconds"`
+	BandwidthLimit     int           `json:"bandwidth_limit_bytes_per_sec"`
+	Policy             Policy        `json:"policy"`
 	// HelperSocket is the privileged helper's unix socket. Empty runs
 	// operations in-process (development and tests only).
 	HelperSocket string       `json:"helper_socket,omitempty"`
@@ -67,8 +70,8 @@ func (c *Config) defaults() {
 	if c.MetricsInterval == 0 {
 		c.MetricsInterval = time.Duration(c.MetricsSeconds) * time.Second
 	}
-	if c.MetricsInterval < 5*time.Second {
-		c.MetricsInterval = 15 * time.Second
+	if c.MetricsInterval < 2*time.Second {
+		c.MetricsInterval = 5 * time.Second
 	}
 	if c.StateDir == "" {
 		c.StateDir = "/var/lib/raynodes"
@@ -230,6 +233,13 @@ func Backoff(attempt int, base, max time.Duration) time.Duration {
 // reconnecting with exponential backoff and jitter.
 func Run(ctx context.Context, c *Config) error {
 	c.defaults()
+	// The detailed collectors read Linux /proc and /sys. On other systems
+	// (development builds) the portable legacy stream is used instead.
+	if runtime.GOOS == "linux" {
+		tel := NewTelemetry(c)
+		go tel.Run(ctx)
+		c.telemetry = tel
+	}
 	attempt := 0
 	for {
 		start := time.Now()
@@ -291,7 +301,16 @@ func runSession(ctx context.Context, c *Config) error {
 	if err := sendHello(sess, c); err != nil {
 		return err
 	}
-	go metricsLoop(sess, c)
+	go func() {
+		if c.telemetry == nil {
+			metricsLoop(sess, c)
+			return
+		}
+		if err := c.telemetry.Send(sess); errors.Is(err, errNoAck) {
+			c.Logger.Info("controller does not support metrics2; using legacy metrics")
+			metricsLoop(sess, c)
+		}
+	}()
 	if time.Until(cert.Leaf.NotAfter) < pki.RenewBefore {
 		go func() {
 			if err := renew(sess, c, cert); err != nil {

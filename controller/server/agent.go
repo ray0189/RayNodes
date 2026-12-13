@@ -250,6 +250,11 @@ func (s *Server) handleAgentStream(ac *agentConn, st *yamux.Stream) {
 				_ = s.Store.UpdateNodeSeen(ac.nodeID, now, "", "", "", "")
 			}
 		}
+	case protocol.StreamMetrics2:
+		if s.cfg.LegacyMetricsOnly {
+			return
+		}
+		s.handleMetrics2(ac, st)
 	case protocol.StreamFwd:
 		st.SetReadDeadline(time.Time{})
 		s.relayForward(ac, st)

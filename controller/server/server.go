@@ -38,16 +38,18 @@ var (
 )
 
 type Config struct {
-	DataDir          string
-	PublicOrigin     string // e.g. https://management.example.com (required for state-changing requests)
-	AgentURL         string // public URL agents dial, e.g. https://nodes.example.com (optional; else settings)
-	MetricsRetention time.Duration
-	Argon            auth.Params
-	SecureCookies    bool
-	TrustedProxies   []netip.Prefix
-	WebFS            fs.FS
-	Now              func() time.Time
-	Logger           *slog.Logger
+	DataDir string
+	// LegacyMetricsOnly refuses the metrics2 stream (tests: emulate an old controller).
+	LegacyMetricsOnly bool
+	PublicOrigin      string // e.g. https://management.example.com (required for state-changing requests)
+	AgentURL          string // public URL agents dial, e.g. https://nodes.example.com (optional; else settings)
+	MetricsRetention  time.Duration
+	Argon             auth.Params
+	SecureCookies     bool
+	TrustedProxies    []netip.Prefix
+	WebFS             fs.FS
+	Now               func() time.Time
+	Logger            *slog.Logger
 }
 
 type Server struct {
@@ -132,6 +134,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.RunMaintenance(ctx)
 	go s.RunAlerts(ctx, 30*time.Second)
 	go s.RunUptime(ctx)
+	go s.RunRollups(ctx, time.Minute)
 	go s.RunCollectors(ctx)
 	s.reloadTasks()
 	go func() { <-ctx.Done(); s.stopTasks() }()
@@ -175,6 +178,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes", s.authed("viewer", s.handleNodes))
 	mux.HandleFunc("GET /api/nodes/{id}/metrics", s.authed("viewer", s.handleNodeMetrics))
 	mux.HandleFunc("POST /api/nodes/{id}/revoke", s.authed("admin", s.handleRevoke))
+	mux.HandleFunc("GET /api/nodes/{id}/series", s.authed("viewer", s.handleSeries))
+	mux.HandleFunc("GET /api/nodes/{id}/series/keys", s.authed("viewer", s.handleSeriesKeys))
+	mux.HandleFunc("GET /api/nodes/{id}/live", s.authed("viewer", s.handleLive))
 	mux.HandleFunc("GET /api/monitors", s.authed("viewer", s.handleMonitors))
 	mux.HandleFunc("POST /api/monitors", s.authed("admin", s.handleMonitorSave))
 	mux.HandleFunc("POST /api/monitors/test", s.authed("admin", s.handleMonitorTest))

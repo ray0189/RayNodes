@@ -167,7 +167,9 @@ func (e *env) waitOnline(id string, want bool) nodeList {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	e.t.Fatalf("node %s never reached online=%v", id, want)
+	var nl nodeList
+	e.call("GET", "/api/nodes", nil, &nl)
+	e.t.Fatalf("node %s never reached online=%v: %+v", id, want, nl)
 	return nil
 }
 
@@ -335,7 +337,9 @@ func TestReconnectAfterInterruption(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		before := px.accepted.Load()
 		px.cutAll()
+		t.Log("cut", i)
 		e.waitOnline(id, false)
+		t.Log("offline", i)
 		e.waitOnline(id, true)
 		if px.accepted.Load() <= before {
 			t.Fatal("agent did not open a new connection")
@@ -344,6 +348,7 @@ func TestReconnectAfterInterruption(t *testing.T) {
 }
 
 type proxy struct {
+	down     atomic.Bool
 	addr     string
 	mu       sync.Mutex
 	conns    []net.Conn
@@ -362,6 +367,10 @@ func newProxy(t *testing.T, target string) *proxy {
 			c, err := ln.Accept()
 			if err != nil {
 				return
+			}
+			if p.down.Load() {
+				c.Close()
+				continue
 			}
 			u, err := net.Dial("tcp", target)
 			if err != nil {

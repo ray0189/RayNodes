@@ -30,7 +30,7 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 | | |
 |---|---|
 | **One-command adoption** | Devices → Add Device gives a single-use, 10-minute install command, like adopting a UniFi device |
-| **Monitoring** | Live and historical CPU, memory, swap, disk, network, temperatures, latency, pending updates |
+| **Monitoring** | Per-core CPU, memory and pressure (PSI), per-disk I/O, per-interface network, every temperature sensor, GPUs and top processes. 1-second live mode while you watch; history kept for up to a year in compressed rollups; no data lost during outages (agents spool and backfill) |
 | **Drive health** | S.M.A.R.T. status, temperature, wear and error counters for SATA and NVMe drives |
 | **Remote terminal** | Full PTY in the browser, multiple tabs, runs as a user you choose per server |
 | **Files** | Browse, edit, upload and download inside folders the server allows |
@@ -54,6 +54,10 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 <tr>
 <td><img src="docs/screenshots/files.png" alt="File manager"><p align="center"><b>File manager</b></p></td>
 <td><img src="docs/screenshots/networking.png" alt="Private networking"><p align="center"><b>Private node-to-node forwards</b></p></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/metrics.png" alt="Metrics"><p align="center"><b>Detailed metrics & history</b></p></td>
+<td><img src="docs/screenshots/metrics-live.png" alt="Live metrics"><p align="center"><b>1-second live mode</b></p></td>
 </tr>
 <tr>
 <td><img src="docs/screenshots/add-device.png" alt="Add device"><p align="center"><b>One-command device adoption</b></p></td>

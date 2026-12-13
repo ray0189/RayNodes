@@ -115,6 +115,20 @@ var migrations = []string{
 		cert_days INTEGER
 	);
 	CREATE INDEX monitor_results_idx ON monitor_results(monitor_id, ts);`,
+	// 6: tiered compressed time series (tsdb)
+	`CREATE TABLE series(
+		node_id TEXT NOT NULL,
+		tier INTEGER NOT NULL,
+		ts INTEGER NOT NULL,
+		data BLOB NOT NULL,
+		PRIMARY KEY(node_id, tier, ts)
+	) WITHOUT ROWID;
+	CREATE TABLE series_dirty(
+		node_id TEXT NOT NULL,
+		tier INTEGER NOT NULL,
+		ts INTEGER NOT NULL,
+		PRIMARY KEY(node_id, tier, ts)
+	) WITHOUT ROWID;`,
 }
 
 func Open(path string) (*Store, error) {

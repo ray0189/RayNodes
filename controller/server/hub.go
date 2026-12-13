@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/yamux"
+	"github.com/raynodes/raynodes/agent/collect"
 	"github.com/raynodes/raynodes/protocol"
 )
 
@@ -23,6 +24,19 @@ type agentConn struct {
 	docker    *dockerSummary
 	updates   *updateSummary
 	updatesAt time.Time
+
+	// metrics2
+	sample    *collect.Sample
+	live      []liveSample // 1 s ring, last 180 s
+	liveUntil time.Time
+	lastSeq   uint64
+	lastTS    time.Time
+	ctl       func(protocol.MetricsCtl) error
+}
+
+type liveSample struct {
+	TS int64              `json:"ts"`
+	V  map[string]float64 `json:"v"`
 }
 
 type dockerSummary struct {
