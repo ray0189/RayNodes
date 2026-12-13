@@ -11,7 +11,7 @@ set -euo pipefail
 umask 077
 
 REPO="${RAYNODES_REPO:-ray0189/RayNodes}"
-VERSION="${RAYNODES_VERSION:-latest}"
+RN_VERSION="${RAYNODES_VERSION:-latest}"
 # Release signing public key (Ed25519, PEM). Generated with deployment/gen-release-key.sh.
 RELEASE_PUBKEY='-----BEGIN PUBLIC KEY-----
 MCowBQYDK2VwAyEAdzCUm+QwV529aMF+to7IDdqDZDpQ5Se2kf7abUIcGcs=
@@ -28,16 +28,19 @@ say() { echo "$*"; }
 need_root() { [ "$(id -u)" -eq 0 ] || die "run as root (sudo bash install.sh)"; }
 
 detect_platform() {
-  . /etc/os-release 2>/dev/null || die "cannot detect OS"
-  case "${ID:-}" in ubuntu|debian) ;; *) die "unsupported OS '${ID:-?}' (Ubuntu and Debian are supported)";; esac
+  # Read os-release in a subshell: it defines VERSION, NAME, ID... which must
+  # not leak into (and overwrite) the installer's own variables.
+  local os_id
+  os_id="$( . /etc/os-release 2>/dev/null && echo "${ID:-}")" || die "cannot detect OS"
+  case "$os_id" in ubuntu|debian) ;; *) die "unsupported OS '${os_id:-?}' (Ubuntu and Debian are supported)";; esac
   case "$(uname -m)" in x86_64|amd64) ARCH=amd64;; aarch64|arm64) ARCH=arm64;; *) die "unsupported architecture $(uname -m)";; esac
   for c in curl openssl sha256sum systemctl; do command -v "$c" >/dev/null || die "missing required tool: $c"; done
   openssl version | grep -qE '^OpenSSL ([3-9]|[1-9][0-9])\.' || die "OpenSSL 3+ is required for Ed25519 signature verification"
 }
 
 release_url() {
-  if [ "$VERSION" = latest ]; then echo "https://github.com/$REPO/releases/latest/download/$1"
-  else echo "https://github.com/$REPO/releases/download/$VERSION/$1"; fi
+  if [ "$RN_VERSION" = latest ]; then echo "https://github.com/$REPO/releases/latest/download/$1"
+  else echo "https://github.com/$REPO/releases/download/$RN_VERSION/$1"; fi
 }
 
 # get <artifact> <dest>: from GitHub over HTTPS, or from a local release
