@@ -1,0 +1,19 @@
+name: ci
+on: [push, pull_request]
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: cd web && npm ci --ignore-scripts && npm audit --audit-level=high && npm run build
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: go test -run=^$ -fuzz=FuzzReadJSON -fuzztime=60s ./protocol/frame
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - run: bash -n install.sh

@@ -1,0 +1,43 @@
+[Unit]
+Description=RayNodes node agent
+Documentation=https://github.com/raynodes/raynodes
+After=network-online.target raynodes-helper.service
+Wants=network-online.target raynodes-helper.service
+
+[Service]
+Type=simple
+User=raynodes
+Group=raynodes
+ExecStart=/usr/local/bin/raynodes-agent run --config /etc/raynodes/agent.json
+Restart=always
+RestartSec=5
+# The agent runs unprivileged. Privileged operations (later phases) go through
+# narrowly scoped helpers, never by running this service as root.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+ReadWritePaths=/var/lib/raynodes
+UMask=0077
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+# Used by install.sh: wraps an already signature-verified binary. No base image pull.
+FROM scratch
+COPY raynodes-controller /raynodes-controller
+USER 65532:65532
+ENV RAYNODES_DATA=/data RAYNODES_LISTEN=0.0.0.0:8443
+VOLUME /data
+ENTRYPOINT ["/raynodes-controller"]
+CMD ["serve"]

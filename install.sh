@@ -1,0 +1,252 @@
+#!/usr/bin/env bash
+# RayNodes universal installer.
+#
+# Every downloaded artifact is verified against SHA256SUMS, and SHA256SUMS is
+# verified against an Ed25519 signature made with the release key below.
+# Nothing unverified is ever executed. Recommended usage (verify first):
+#   curl -fsSLO https://github.com/<owner>/RayNodes/releases/latest/download/install.sh
+#   curl -fsSLO https://github.com/<owner>/RayNodes/releases/latest/download/install.sh.sig
+#   (verify install.sh.sig as described in docs/INSTALL.md), then: sudo bash install.sh
+set -euo pipefail
+umask 077
+
+REPO="${RAYNODES_REPO:-raynodes/raynodes}"
+VERSION="${RAYNODES_VERSION:-latest}"
+# Release signing public key (Ed25519, PEM). Generated with deployment/gen-release-key.sh.
+RELEASE_PUBKEY='__RAYNODES_RELEASE_PUBKEY__'
+
+PREFIX=/opt/raynodes
+BIN=/usr/local/bin
+ETC=/etc/raynodes
+STATE=/var/lib/raynodes
+
+die() { echo "error: $*" >&2; exit 1; }
+say() { echo "$*"; }
+
+need_root() { [ "$(id -u)" -eq 0 ] || die "run as root (sudo bash install.sh)"; }
+
+detect_platform() {
+  . /etc/os-release 2>/dev/null || die "cannot detect OS"
+  case "${ID:-}" in ubuntu|debian) ;; *) die "unsupported OS '${ID:-?}' (Ubuntu and Debian are supported)";; esac
+  case "$(uname -m)" in x86_64|amd64) ARCH=amd64;; aarch64|arm64) ARCH=arm64;; *) die "unsupported architecture $(uname -m)";; esac
+  for c in curl openssl sha256sum systemctl; do command -v "$c" >/dev/null || die "missing required tool: $c"; done
+  openssl version | grep -qE '^OpenSSL ([3-9]|[1-9][0-9])\.' || die "OpenSSL 3+ is required for Ed25519 signature verification"
+}
+
+release_url() {
+  if [ "$VERSION" = latest ]; then echo "https://github.com/$REPO/releases/latest/download/$1"
+  else echo "https://github.com/$REPO/releases/download/$VERSION/$1"; fi
+}
+
+# get <artifact> <dest>: from GitHub over HTTPS, or from a local release
+# directory (RAYNODES_LOCAL_RELEASE, for air-gapped/testing). Either way the
+# signature check below is mandatory.
+get() {
+  if [ -n "${RAYNODES_LOCAL_RELEASE:-}" ]; then cp "$RAYNODES_LOCAL_RELEASE/$1" "$2"
+  else curl -fsSL --proto '=https' --tlsv1.2 "$(release_url "$1")" -o "$2"; fi
+}
+
+# fetch_verified <artifact> <dest>: download, check signature and hash. Fails closed.
+fetch_verified() {
+  local name="$1" dest="$2"
+  if [ -n "${RAYNODES_RELEASE_PUBKEY_FILE:-}" ]; then RELEASE_PUBKEY="$(cat "$RAYNODES_RELEASE_PUBKEY_FILE")"; fi
+  [ "$RELEASE_PUBKEY" != "__RAYNODES_RELEASE_PUBKEY__" ] || die "this installer has no release key embedded; refusing to install unsigned software"
+  local tmp; tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' RETURN
+  printf '%s\n' "$RELEASE_PUBKEY" > "$tmp/release.pub"
+  get SHA256SUMS "$tmp/SHA256SUMS"
+  get SHA256SUMS.sig "$tmp/SHA256SUMS.sig"
+  openssl pkeyutl -verify -pubin -inkey "$tmp/release.pub" -rawin -in "$tmp/SHA256SUMS" -sigfile "$tmp/SHA256SUMS.sig" >/dev/null \
+    || die "SIGNATURE VERIFICATION FAILED for SHA256SUMS - aborting"
+  get "$name" "$tmp/$name"
+  (cd "$tmp" && grep -E "  $name\$" SHA256SUMS | sha256sum -c --status -) || die "checksum mismatch for $name - aborting"
+  install -m 0755 "$tmp/$name" "$dest"
+}
+
+compose() { if docker compose version >/dev/null 2>&1; then docker compose "$@"; else die "Docker Compose v2 is required"; fi; }
+
+install_host() {
+  command -v docker >/dev/null || die "Docker is required for Host mode"
+  read -rp "Public dashboard URL (e.g. https://management.example.com): " ORIGIN
+  [[ "$ORIGIN" =~ ^https://[A-Za-z0-9.-]+$ ]] || die "must be https://hostname"
+  read -rp "Public agent URL (e.g. https://nodes.example.com): " AGENT_URL
+  [[ "$AGENT_URL" =~ ^https://[A-Za-z0-9.-]+$ ]] || die "must be https://hostname"
+  install -d -m 0755 "$PREFIX/host"
+  install -d -m 0700 -o 65532 -g 65532 "$PREFIX/host/data"
+  fetch_verified "raynodes-controller-linux-$ARCH" "$PREFIX/host/raynodes-controller"
+  cp "$(dirname "$0")/deployment/Dockerfile.runtime" "$PREFIX/host/Dockerfile" 2>/dev/null || cat > "$PREFIX/host/Dockerfile" <<'DF'
+FROM scratch
+COPY raynodes-controller /raynodes-controller
+USER 65532:65532
+ENV RAYNODES_DATA=/data RAYNODES_LISTEN=0.0.0.0:8443
+VOLUME /data
+ENTRYPOINT ["/raynodes-controller"]
+CMD ["serve"]
+DF
+  cat > "$PREFIX/host/docker-compose.yml" <<YML
+services:
+  controller:
+    build: .
+    image: raynodes-controller:local
+    container_name: raynodes-controller
+    restart: unless-stopped
+    environment:
+      RAYNODES_PUBLIC_ORIGIN: "$ORIGIN"
+    ports: ["127.0.0.1:8443:8443"]
+    volumes: ["$PREFIX/host/data:/data"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    networks: [raynodes]
+networks:
+  raynodes: {}
+YML
+  echo "$AGENT_URL" > "$PREFIX/host/agent_url"
+  (cd "$PREFIX/host" && compose build -q && compose run --rm controller fingerprint >/dev/null)
+  say ""; say "Create the initial administrator:"
+  read -rp "Admin username [admin]: " ADMIN; ADMIN="${ADMIN:-admin}"
+  (cd "$PREFIX/host" && compose run --rm -it controller admin create --username "$ADMIN")
+  (cd "$PREFIX/host" && compose up -d)
+  FP="$(cd "$PREFIX/host" && compose run --rm controller fingerprint | tr -d '\r')"
+  cat <<TXT
+
+RayNodes controller is running on http://127.0.0.1:8443 (localhost only).
+
+Controller CA fingerprint (nodes must be given this exact value):
+  $FP
+
+Cloudflare Tunnel: add two public hostnames to your EXISTING tunnel
+(Zero Trust > Networks > Tunnels > your tunnel > Public Hostname), both with
+service http://localhost:8443:
+  ${ORIGIN#https://}  -> http://localhost:8443   (dashboard; Cloudflare Access recommended)
+  ${AGENT_URL#https://} -> http://localhost:8443   (agents; do NOT put Cloudflare Access on this one)
+If cloudflared runs in Docker, use http://host.docker.internal:8443 or attach it to the
+raynodes network and use http://raynodes-controller:8443. Nothing else is changed.
+
+TXT
+  read -rp "Also manage this host as a device? [Y/n] " ans
+  if [[ ! "$ans" =~ ^[Nn] ]]; then CONTROLLER_URL="http://127.0.0.1:8443" CA_FP="$FP" install_node; fi
+}
+
+install_node() {
+  if [ -z "${CONTROLLER_URL:-}" ]; then
+    read -rp "Controller URL (e.g. https://nodes.example.com): " CONTROLLER_URL
+    [[ "$CONTROLLER_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] || die "must be https://hostname"
+    say "Enter the controller CA fingerprint (Dashboard > Security, or shown at Host install):"
+    read -rp "Fingerprint: " CA_FP
+  fi
+  local norm; norm="$(echo "$CA_FP" | tr -d ':- ' | tr 'a-f' 'A-F')"
+  [[ "$norm" =~ ^[0-9A-F]{64}$ ]] || die "fingerprint must be the full 64-hex-digit SHA-256 value"
+  id raynodes >/dev/null 2>&1 || useradd --system --home-dir "$STATE" --shell /usr/sbin/nologin raynodes
+  install -d -m 0700 -o raynodes -g raynodes "$STATE"
+  install -d -m 0750 -o root -g raynodes "$ETC"
+  fetch_verified "raynodes-agent-linux-$ARCH" "$BIN/raynodes-agent"
+  cat > "$ETC/agent.json" <<JSON
+{
+  "controller_url": "$CONTROLLER_URL",
+  "ca_fingerprint": "$CA_FP",
+  "state_dir": "$STATE",
+  "metrics_interval_seconds": 15,
+  "bandwidth_limit_bytes_per_sec": 0,
+  "policy": { "allow_terminal": false, "allow_docker": false, "allow_files": false, "allow_packages": false, "allow_network": false, "allow_power": false }
+}
+JSON
+  chown root:raynodes "$ETC/agent.json"; chmod 0640 "$ETC/agent.json"   # agent can read, only root can change
+  say ""; say "RayNodes Node Setup"; say ""; say "Controller URL: $CONTROLLER_URL"
+  runuser -u raynodes -- "$BIN/raynodes-agent" enrol --config "$ETC/agent.json" || die "enrolment failed"
+  for u in raynodes-helper raynodes-agent; do
+    fetch_verified "$u.service" "/etc/systemd/system/$u.service"; chmod 0644 "/etc/systemd/system/$u.service"
+  done
+  systemctl daemon-reload
+  systemctl enable --now raynodes-helper raynodes-agent
+  say "Agent installed and running (systemctl status raynodes-agent)."
+}
+
+yesno() { local a; read -rp "$1 [y/N] " a; [[ "$a" =~ ^[Yy] ]] && echo true || echo false; }
+
+# Node-side policy: the controller can never enable anything not allowed here.
+configure_policy() {
+  say ""; say "Node security policy - choose what the controller may do on this server."
+  say "Everything defaults to NO. You can change /etc/raynodes/agent.json later (then: systemctl restart raynodes-helper raynodes-agent)."
+  P_TERM=$(yesno "Allow remote terminal and commands?")
+  P_TERM_USER=""
+  if [ "$P_TERM" = true ]; then
+    read -rp "  Run terminal sessions as which local user? [${SUDO_USER:-root}] " P_TERM_USER; P_TERM_USER="${P_TERM_USER:-${SUDO_USER:-root}}"
+    id "$P_TERM_USER" >/dev/null 2>&1 || die "no such user: $P_TERM_USER"
+  fi
+  P_FILES=$(yesno "Allow file manager (read/write files as root within chosen folders)?")
+  P_ROOTS=""
+  if [ "$P_FILES" = true ]; then
+    read -rp "  Allowed folders (space separated) [/home /srv /opt /etc /var/log] " r; r="${r:-/home /srv /opt /etc /var/log}"
+    for d in $r; do [[ "$d" == /* ]] || die "folders must be absolute"; P_ROOTS="$P_ROOTS${P_ROOTS:+, }\"$d\""; done
+  fi
+  P_DOCKER=false; command -v docker >/dev/null && P_DOCKER=$(yesno "Allow Docker management (root-equivalent)?")
+  P_PKG=$(yesno "Allow package updates (apt)?")
+  P_ADMIN=$(yesno "Allow services, processes, logs, reboot/shutdown and agent updates?")
+  P_NET=$(yesno "Allow private networking (forwards to/from this node)?")
+  P_NETALLOW=""
+  if [ "$P_NET" = true ]; then
+    read -rp "  Local services other nodes may reach (host:port, space separated, e.g. 127.0.0.1:22) [] " r
+    for t in $r; do [[ "$t" =~ ^[A-Za-z0-9.:-]+:[0-9]+$ ]] || die "invalid target $t"; P_NETALLOW="$P_NETALLOW${P_NETALLOW:+, }\"$t\""; done
+  fi
+}
+
+update() {
+  if [ -x "$BIN/raynodes-agent" ]; then
+    fetch_verified "raynodes-agent-linux-$ARCH" "$BIN/raynodes-agent.new"
+    cp -p "$BIN/raynodes-agent" "$BIN/raynodes-agent.prev"
+    mv -f "$BIN/raynodes-agent.new" "$BIN/raynodes-agent"   # atomic rename
+    systemctl restart raynodes-helper raynodes-agent
+    sleep 10
+    if ! systemctl is-active --quiet raynodes-agent || ! systemctl is-active --quiet raynodes-helper; then
+      say "New agent failed to start; rolling back."
+      mv -f "$BIN/raynodes-agent.prev" "$BIN/raynodes-agent"; systemctl restart raynodes-helper raynodes-agent
+      die "update rolled back"
+    fi
+    say "Agent updated."
+  fi
+  if [ -d "$PREFIX/host" ]; then
+    cp -p "$PREFIX/host/raynodes-controller" "$PREFIX/host/raynodes-controller.prev"
+    cp -a "$PREFIX/host/data" "$PREFIX/host/data.backup-$(date +%Y%m%d%H%M%S)"
+    fetch_verified "raynodes-controller-linux-$ARCH" "$PREFIX/host/raynodes-controller"
+    (cd "$PREFIX/host" && compose build -q && compose up -d)
+    say "Controller updated (data backup kept next to data/)."
+  fi
+}
+
+uninstall() {
+  read -rp "Remove RayNodes from this machine? [y/N] " a; [[ "$a" =~ ^[Yy] ]] || exit 0
+  if systemctl list-unit-files raynodes-agent.service >/dev/null 2>&1; then
+    systemctl disable --now raynodes-agent raynodes-helper 2>/dev/null || true
+    rm -f /etc/systemd/system/raynodes-agent.service /etc/systemd/system/raynodes-helper.service; systemctl daemon-reload
+  fi
+  rm -f "$BIN/raynodes-agent" "$BIN/raynodes-agent.prev"
+  read -rp "Delete node identity and config ($STATE, $ETC)? [y/N] " a
+  [[ "$a" =~ ^[Yy] ]] && rm -rf "$STATE" "$ETC"
+  if [ -d "$PREFIX/host" ]; then
+    (cd "$PREFIX/host" && compose down) || true
+    read -rp "Delete controller data, CA and database ($PREFIX/host/data)? This cannot be undone. [y/N] " a
+    if [[ "$a" =~ ^[Yy] ]]; then rm -rf "$PREFIX"; else rm -f "$PREFIX/host/raynodes-controller"*; fi
+  fi
+  id raynodes >/dev/null 2>&1 && userdel raynodes 2>/dev/null || true
+  say "RayNodes removed. Your Cloudflare tunnel, DNS and other services were not touched."
+}
+
+main() {
+  need_root; detect_platform
+  cat <<'MENU'
+Welcome to RayNodes
+
+Select installation mode:
+
+[1] Host - Main management controller
+[2] Node - Managed Linux server
+[3] Update existing installation
+[4] Uninstall RayNodes
+MENU
+  read -rp "> " choice
+  case "$choice" in 1) install_host;; 2) install_node;; 3) update;; 4) uninstall;; *) die "invalid choice";; esac
+}
+
+main "$@"

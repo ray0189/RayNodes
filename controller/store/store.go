@@ -1,0 +1,355 @@
+// Package store is the controller's SQLite (WAL) persistence layer.
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Store struct{ db *sql.DB }
+
+var migrations = []string{
+	`CREATE TABLE users(
+		id INTEGER PRIMARY KEY,
+		username TEXT UNIQUE NOT NULL,
+		password_hash TEXT NOT NULL,
+		role TEXT NOT NULL CHECK(role IN ('admin','operator','viewer')),
+		created_at INTEGER NOT NULL,
+		disabled INTEGER NOT NULL DEFAULT 0);
+	CREATE TABLE sessions(
+		token_hash BLOB PRIMARY KEY,
+		user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+		csrf TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		last_seen INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL,
+		ip TEXT);
+	CREATE TABLE nodes(
+		id TEXT PRIMARY KEY,
+		hostname TEXT NOT NULL,
+		public_key BLOB NOT NULL,
+		fingerprint TEXT NOT NULL,
+		cert_serial TEXT NOT NULL,
+		prev_cert_serial TEXT NOT NULL DEFAULT '',
+		cert_not_after INTEGER NOT NULL,
+		status TEXT NOT NULL CHECK(status IN ('active','revoked')),
+		created_at INTEGER NOT NULL,
+		approved_by TEXT NOT NULL,
+		revoked_at INTEGER,
+		os TEXT NOT NULL DEFAULT '',
+		arch TEXT NOT NULL DEFAULT '',
+		agent_version TEXT NOT NULL DEFAULT '',
+		last_seen INTEGER);
+	CREATE TABLE metrics(
+		node_id TEXT NOT NULL, ts INTEGER NOT NULL, data TEXT NOT NULL,
+		PRIMARY KEY(node_id, ts)) WITHOUT ROWID;
+	CREATE TABLE audit_log(
+		id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, actor TEXT NOT NULL,
+		action TEXT NOT NULL, target TEXT NOT NULL, outcome TEXT NOT NULL,
+		detail TEXT NOT NULL, ip TEXT NOT NULL);
+	CREATE INDEX audit_ts ON audit_log(ts);`,
+	`ALTER TABLE users ADD COLUMN totp_secret TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN webauthn_handle BLOB;
+	CREATE TABLE recovery_codes(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, code_hash BLOB NOT NULL, PRIMARY KEY(user_id, code_hash));
+	CREATE TABLE passkeys(id BLOB PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL, last_used INTEGER);
+	CREATE TABLE grants(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, node_id TEXT NOT NULL, caps TEXT NOT NULL, PRIMARY KEY(user_id, node_id));
+	CREATE TABLE forwards(id TEXT PRIMARY KEY, name TEXT NOT NULL, src_node TEXT NOT NULL, listen_port INTEGER NOT NULL, dst_node TEXT NOT NULL, target TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(src_node, listen_port));
+	CREATE TABLE alert_rules(id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('offline','cpu','mem','disk','swap','temp')), threshold REAL NOT NULL, duration_sec INTEGER NOT NULL, node_id TEXT NOT NULL DEFAULT '*', enabled INTEGER NOT NULL DEFAULT 1);
+	CREATE TABLE alerts(id INTEGER PRIMARY KEY, rule_id INTEGER NOT NULL, node_id TEXT NOT NULL, opened_at INTEGER NOT NULL, resolved_at INTEGER, message TEXT NOT NULL);
+	CREATE INDEX alerts_open ON alerts(resolved_at);
+	CREATE TABLE tasks(id INTEGER PRIMARY KEY, name TEXT NOT NULL, schedule TEXT NOT NULL, command TEXT NOT NULL, nodes TEXT NOT NULL, timeout_sec INTEGER NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, last_run INTEGER);
+	CREATE TABLE task_runs(id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, node_id TEXT NOT NULL, started_at INTEGER NOT NULL, duration_ms INTEGER NOT NULL, exit_code INTEGER NOT NULL, output TEXT NOT NULL, error TEXT NOT NULL);
+	CREATE INDEX task_runs_task ON task_runs(task_id, id);
+	CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+	INSERT INTO alert_rules(name,kind,threshold,duration_sec) VALUES ('Node offline','offline',0,300),('Disk almost full','disk',90,300),('Memory exhausted','mem',95,600);`,
+}
+
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=synchronous(NORMAL)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate() error {
+	var v int
+	if err := s.db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
+		return err
+	}
+	for i := v; i < len(migrations); i++ {
+		tx, err := s.db.Begin()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			tx.Rollback()
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version=%d`, i+1)); err != nil {
+			tx.Rollback()
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ---- users & sessions
+
+type User struct {
+	ID           int64
+	Username     string
+	PasswordHash string
+	Role         string
+	Disabled     bool
+}
+
+func (s *Store) CreateUser(username, hash, role string) error {
+	_, err := s.db.Exec(`INSERT INTO users(username,password_hash,role,created_at) VALUES(?,?,?,?)`, username, hash, role, time.Now().Unix())
+	return err
+}
+
+func (s *Store) CountUsers() (n int, err error) {
+	err = s.db.QueryRow(`SELECT count(*) FROM users`).Scan(&n)
+	return
+}
+
+func scanUser(r *sql.Row) (*User, error) {
+	u := &User{}
+	if err := r.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Disabled); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return u, nil
+}
+
+func (s *Store) UserByName(name string) (*User, error) {
+	return scanUser(s.db.QueryRow(`SELECT id,username,password_hash,role,disabled FROM users WHERE username=?`, name))
+}
+
+func (s *Store) UserByID(id int64) (*User, error) {
+	return scanUser(s.db.QueryRow(`SELECT id,username,password_hash,role,disabled FROM users WHERE id=?`, id))
+}
+
+type Session struct {
+	UserID    int64
+	CSRF      string
+	LastSeen  time.Time
+	ExpiresAt time.Time
+}
+
+func (s *Store) CreateSession(hash []byte, userID int64, csrf string, now, expires time.Time, ip string) error {
+	_, err := s.db.Exec(`INSERT INTO sessions(token_hash,user_id,csrf,created_at,last_seen,expires_at,ip) VALUES(?,?,?,?,?,?,?)`,
+		hash, userID, csrf, now.Unix(), now.Unix(), expires.Unix(), ip)
+	return err
+}
+
+func (s *Store) GetSession(hash []byte) (*Session, error) {
+	var ss Session
+	var last, exp int64
+	err := s.db.QueryRow(`SELECT user_id,csrf,last_seen,expires_at FROM sessions WHERE token_hash=?`, hash).Scan(&ss.UserID, &ss.CSRF, &last, &exp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	ss.LastSeen, ss.ExpiresAt = time.Unix(last, 0), time.Unix(exp, 0)
+	return &ss, err
+}
+
+func (s *Store) TouchSession(hash []byte, now time.Time) error {
+	_, err := s.db.Exec(`UPDATE sessions SET last_seen=? WHERE token_hash=?`, now.Unix(), hash)
+	return err
+}
+
+func (s *Store) DeleteSession(hash []byte) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, hash)
+	return err
+}
+
+func (s *Store) PruneSessions(now time.Time) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at<?`, now.Unix())
+	return err
+}
+
+// ---- nodes
+
+type Node struct {
+	ID             string     `json:"id"`
+	Hostname       string     `json:"hostname"`
+	PublicKey      []byte     `json:"-"`
+	Fingerprint    string     `json:"fingerprint"`
+	CertSerial     string     `json:"-"`
+	PrevCertSerial string     `json:"-"`
+	CertNotAfter   time.Time  `json:"cert_not_after"`
+	Status         string     `json:"status"`
+	CreatedAt      time.Time  `json:"created_at"`
+	ApprovedBy     string     `json:"approved_by"`
+	OS             string     `json:"os"`
+	Arch           string     `json:"arch"`
+	AgentVersion   string     `json:"agent_version"`
+	LastSeen       *time.Time `json:"last_seen"`
+}
+
+const nodeCols = `id,hostname,public_key,fingerprint,cert_serial,prev_cert_serial,cert_not_after,status,created_at,approved_by,os,arch,agent_version,last_seen`
+
+type scanner interface{ Scan(...any) error }
+
+func scanNode(r scanner) (*Node, error) {
+	n := &Node{}
+	var notAfter, created int64
+	var last sql.NullInt64
+	if err := r.Scan(&n.ID, &n.Hostname, &n.PublicKey, &n.Fingerprint, &n.CertSerial, &n.PrevCertSerial, &notAfter, &n.Status, &created, &n.ApprovedBy, &n.OS, &n.Arch, &n.AgentVersion, &last); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	n.CertNotAfter, n.CreatedAt = time.Unix(notAfter, 0), time.Unix(created, 0)
+	if last.Valid {
+		t := time.Unix(last.Int64, 0)
+		n.LastSeen = &t
+	}
+	return n, nil
+}
+
+func (s *Store) CreateNode(n *Node) error {
+	_, err := s.db.Exec(`INSERT INTO nodes(id,hostname,public_key,fingerprint,cert_serial,cert_not_after,status,created_at,approved_by,os,arch,agent_version) VALUES(?,?,?,?,?,?,'active',?,?,?,?,?)`,
+		n.ID, n.Hostname, n.PublicKey, n.Fingerprint, n.CertSerial, n.CertNotAfter.Unix(), n.CreatedAt.Unix(), n.ApprovedBy, n.OS, n.Arch, n.AgentVersion)
+	return err
+}
+
+func (s *Store) ActiveNodeWithKey(pub []byte) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM nodes WHERE public_key=? AND status='active'`, pub).Scan(&n)
+	return n > 0, err
+}
+
+func (s *Store) GetNode(id string) (*Node, error) {
+	return scanNode(s.db.QueryRow(`SELECT `+nodeCols+` FROM nodes WHERE id=?`, id))
+}
+
+func (s *Store) ListNodes() ([]*Node, error) {
+	rows, err := s.db.Query(`SELECT ` + nodeCols + ` FROM nodes WHERE status='active' ORDER BY hostname`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Node
+	for rows.Next() {
+		n, err := scanNode(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) RevokeNode(id string, now time.Time) error {
+	res, err := s.db.Exec(`UPDATE nodes SET status='revoked', revoked_at=?, cert_serial='', prev_cert_serial='' WHERE id=? AND status='active'`, now.Unix(), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RotateCert installs a new serial, keeping the previous one valid so a node
+// that missed the renewal response is not locked out.
+func (s *Store) RotateCert(id, serial string, notAfter time.Time) error {
+	_, err := s.db.Exec(`UPDATE nodes SET prev_cert_serial=cert_serial, cert_serial=?, cert_not_after=? WHERE id=? AND status='active'`, serial, notAfter.Unix(), id)
+	return err
+}
+
+func (s *Store) UpdateNodeSeen(id string, now time.Time, os, arch, ver, hostname string) error {
+	_, err := s.db.Exec(`UPDATE nodes SET last_seen=?, os=CASE WHEN ?='' THEN os ELSE ? END, arch=CASE WHEN ?='' THEN arch ELSE ? END, agent_version=CASE WHEN ?='' THEN agent_version ELSE ? END WHERE id=?`,
+		now.Unix(), os, os, arch, arch, ver, ver, id)
+	return err
+}
+
+// ---- metrics
+
+func (s *Store) InsertMetrics(nodeID string, ts time.Time, data string) error {
+	_, err := s.db.Exec(`INSERT OR REPLACE INTO metrics(node_id,ts,data) VALUES(?,?,?)`, nodeID, ts.Unix(), data)
+	return err
+}
+
+func (s *Store) QueryMetrics(nodeID string, since time.Time, limit int) ([]string, error) {
+	rows, err := s.db.Query(`SELECT data FROM metrics WHERE node_id=? AND ts>=? ORDER BY ts LIMIT ?`, nodeID, since.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) PruneMetrics(before time.Time) error {
+	_, err := s.db.Exec(`DELETE FROM metrics WHERE ts<?`, before.Unix())
+	return err
+}
+
+// ---- audit
+
+type AuditEntry struct {
+	TS      time.Time `json:"ts"`
+	Actor   string    `json:"actor"`
+	Action  string    `json:"action"`
+	Target  string    `json:"target"`
+	Outcome string    `json:"outcome"`
+	Detail  string    `json:"detail"`
+	IP      string    `json:"ip"`
+}
+
+func (s *Store) Audit(e AuditEntry) error {
+	_, err := s.db.Exec(`INSERT INTO audit_log(ts,actor,action,target,outcome,detail,ip) VALUES(?,?,?,?,?,?,?)`,
+		e.TS.Unix(), e.Actor, e.Action, e.Target, e.Outcome, e.Detail, e.IP)
+	return err
+}
+
+func (s *Store) ListAudit(limit int) ([]AuditEntry, error) {
+	rows, err := s.db.Query(`SELECT ts,actor,action,target,outcome,detail,ip FROM audit_log ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditEntry
+	for rows.Next() {
+		var e AuditEntry
+		var ts int64
+		if err := rows.Scan(&ts, &e.Actor, &e.Action, &e.Target, &e.Outcome, &e.Detail, &e.IP); err != nil {
+			return nil, err
+		}
+		e.TS = time.Unix(ts, 0)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

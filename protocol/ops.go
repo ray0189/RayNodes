@@ -1,0 +1,118 @@
+package protocol
+
+import "encoding/json"
+
+// Capability groups. Controller-side user permissions and node-side policy
+// are both expressed in these terms and are enforced independently.
+const (
+	CapMonitor  = "monitor"
+	CapTerminal = "terminal"
+	CapDocker   = "docker"
+	CapFiles    = "files"
+	CapPackages = "packages"
+	CapNetwork  = "network"
+	CapAdmin    = "admin"
+)
+
+var AllCaps = []string{CapMonitor, CapTerminal, CapDocker, CapFiles, CapPackages, CapNetwork, CapAdmin}
+
+const StreamOp = "op"
+
+type OpSpec struct {
+	Cap       string
+	Dangerous bool // requires administrator re-authentication
+	Stream    bool // raw byte stream follows the OK response
+}
+
+// Ops is the complete list of operations a node can perform. Anything not
+// listed here is refused by the controller, the agent and the helper.
+var Ops = map[string]OpSpec{
+	"sys.info":        {Cap: CapMonitor},
+	"disk.info":       {Cap: CapMonitor},
+	"net.info":        {Cap: CapMonitor},
+	"proc.list":       {Cap: CapMonitor},
+	"pkg.updates":     {Cap: CapMonitor},
+	"proc.kill":       {Cap: CapAdmin, Dangerous: true},
+	"svc.list":        {Cap: CapAdmin},
+	"svc.action":      {Cap: CapAdmin},
+	"logs.journal":    {Cap: CapAdmin},
+	"logs.follow":     {Cap: CapAdmin, Stream: true},
+	"power.reboot":    {Cap: CapAdmin, Dangerous: true},
+	"power.shutdown":  {Cap: CapAdmin, Dangerous: true},
+	"agent.update":    {Cap: CapAdmin, Dangerous: true},
+	"exec.run":        {Cap: CapTerminal, Dangerous: true},
+	"terminal":        {Cap: CapTerminal, Stream: true},
+	"pkg.refresh":     {Cap: CapPackages},
+	"pkg.upgrade":     {Cap: CapPackages, Dangerous: true, Stream: true},
+	"files.list":      {Cap: CapFiles},
+	"files.read":      {Cap: CapFiles},
+	"files.write":     {Cap: CapFiles},
+	"files.mkdir":     {Cap: CapFiles},
+	"files.rename":    {Cap: CapFiles},
+	"files.delete":    {Cap: CapFiles, Dangerous: true},
+	"files.download":  {Cap: CapFiles, Stream: true},
+	"files.upload":    {Cap: CapFiles, Stream: true},
+	"docker.ps":       {Cap: CapDocker},
+	"docker.inspect":  {Cap: CapDocker},
+	"docker.stats":    {Cap: CapDocker},
+	"docker.action":   {Cap: CapDocker},
+	"docker.remove":   {Cap: CapDocker, Dangerous: true},
+	"docker.images":   {Cap: CapDocker},
+	"docker.rmi":      {Cap: CapDocker, Dangerous: true},
+	"docker.volumes":  {Cap: CapDocker},
+	"docker.networks": {Cap: CapDocker},
+	"docker.stacks":   {Cap: CapDocker},
+	"docker.stack":    {Cap: CapDocker, Stream: true},
+	"docker.logs":     {Cap: CapDocker, Stream: true},
+	"fwd.dial":        {Cap: CapNetwork, Stream: true}, // controller-relayed, node-to-node TLS inside
+	"fwd.config":      {Cap: CapNetwork},
+}
+
+type OpRequest struct {
+	Op    string          `json:"op"`
+	Actor string          `json:"actor"`
+	Args  json.RawMessage `json:"args,omitempty"`
+}
+
+type OpResponse struct {
+	OK     bool            `json:"ok"`
+	Error  string          `json:"error,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+}
+
+// Terminal stream frames (after OK): 1-byte type, 4-byte length, payload.
+const (
+	TermData   byte = 0
+	TermResize byte = 1
+)
+
+type TermResizeMsg struct {
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+// Forwarding: a source node listens on loopback and relays through the
+// controller to a destination node, with node-to-node TLS inside.
+type ForwardRule struct {
+	ID         string `json:"id"`
+	ListenPort int    `json:"listen_port"`
+	DstNode    string `json:"dst_node"`
+}
+
+type FwdDialArgs struct {
+	ForwardID string `json:"forward_id"`
+	Target    string `json:"target"`
+	SrcNode   string `json:"src_node"`
+}
+
+type FwdOpen struct {
+	ForwardID string `json:"forward_id"`
+}
+
+type FwdOpenResp struct {
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`
+	DstNode string `json:"dst_node,omitempty"`
+}
+
+const StreamFwd = "fwd"

@@ -1,0 +1,22 @@
+# RayNodes controller. Published on 127.0.0.1 only: reach it through your
+# existing Cloudflare Tunnel. Uses its own network; does not touch others.
+services:
+  controller:
+    build: .
+    image: raynodes-controller:local
+    container_name: raynodes-controller
+    restart: unless-stopped
+    environment:
+      RAYNODES_PUBLIC_ORIGIN: ${RAYNODES_PUBLIC_ORIGIN:?set RAYNODES_PUBLIC_ORIGIN, e.g. https://management.example.com}
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ${RAYNODES_DATA_DIR:-./data}:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    pids_limit: 128
+    networks: [raynodes]
+networks:
+  raynodes: {}

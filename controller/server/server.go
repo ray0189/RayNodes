@@ -1,0 +1,294 @@
+// Package server implements the RayNodes controller: the node-facing
+// enrolment/connect endpoints and the dashboard API.
+package server
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"crypto/tls"
+
+	"github.com/raynodes/raynodes/controller/auth"
+	"github.com/raynodes/raynodes/controller/pairing"
+	"github.com/raynodes/raynodes/controller/store"
+	"github.com/raynodes/raynodes/protocol"
+	"github.com/raynodes/raynodes/protocol/transport"
+	"github.com/raynodes/raynodes/security/pki"
+)
+
+var Version = "dev"
+
+type Config struct {
+	DataDir          string
+	PublicOrigin     string // e.g. https://management.example.com (required for state-changing requests)
+	MetricsRetention time.Duration
+	Argon            auth.Params
+	SecureCookies    bool
+	TrustedProxies   []netip.Prefix
+	WebFS            fs.FS
+	Now              func() time.Time
+	Logger           *slog.Logger
+}
+
+type Server struct {
+	cfg      Config
+	now      func() time.Time
+	log      *slog.Logger
+	Store    *store.Store
+	CA       *pki.CA
+	certs    *pki.ServerCertSource
+	pairing  *pairing.Manager
+	hub      *hub
+	agentTLS *tls.Config
+	enrolTLS *tls.Config
+
+	loginLim, reauthLim, lookupLim, pairFailGlobal, enrolLim, connectLim, fwdLim *auth.Limiter
+
+	tickets     ticketStore
+	waSess      waSessions
+	mfaMu       sync.Mutex
+	pendingTOTP map[int64]pendingTOTP
+	fwdMu       sync.Mutex
+	fwdErr      map[string]string
+	sched       scheduler
+	latestMu    sync.Mutex
+	latest      string
+}
+
+func New(cfg Config) (*Server, error) {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.Default()
+	}
+	if cfg.MetricsRetention == 0 {
+		cfg.MetricsRetention = 7 * 24 * time.Hour
+	}
+	if cfg.Argon.Memory == 0 {
+		cfg.Argon = auth.DefaultParams
+	}
+	if cfg.TrustedProxies == nil {
+		for _, p := range []string{"127.0.0.0/8", "::1/128", "172.16.0.0/12"} {
+			cfg.TrustedProxies = append(cfg.TrustedProxies, netip.MustParsePrefix(p))
+		}
+	}
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return nil, err
+	}
+	st, err := store.Open(filepath.Join(cfg.DataDir, "raynodes.db"))
+	if err != nil {
+		return nil, err
+	}
+	ca, err := pki.LoadOrCreateCA(cfg.DataDir)
+	if err != nil {
+		st.Close()
+		return nil, err
+	}
+	n := cfg.Now
+	s := &Server{
+		cfg: cfg, now: n, log: cfg.Logger, Store: st, CA: ca,
+		certs:          pki.NewServerCertSource(ca),
+		pairing:        pairing.NewManager(n),
+		hub:            newHub(),
+		loginLim:       auth.NewLimiter(5, 15*time.Minute, 15*time.Minute, n),
+		reauthLim:      auth.NewLimiter(5, 15*time.Minute, 15*time.Minute, n),
+		lookupLim:      auth.NewLimiter(10, time.Minute, 10*time.Minute, n),
+		pairFailGlobal: auth.NewLimiter(30, 10*time.Minute, 15*time.Minute, n),
+		enrolLim:       auth.NewLimiter(10, time.Minute, 5*time.Minute, n),
+		connectLim:     auth.NewLimiter(60, time.Minute, time.Minute, n),
+		fwdLim:         auth.NewLimiter(600, time.Minute, time.Minute, n),
+		pendingTOTP:    map[int64]pendingTOTP{},
+		fwdErr:         map[string]string{},
+	}
+	s.agentTLS = transport.ServerConfig(s.certs, ca.Cert, true, s.verifyNodeCert)
+	s.enrolTLS = transport.ServerConfig(s.certs, ca.Cert, false, nil)
+	return s, nil
+}
+
+// Start launches all background workers (maintenance, alerts, collectors,
+// scheduled tasks) until ctx is cancelled.
+func (s *Server) Start(ctx context.Context) {
+	go s.RunMaintenance(ctx)
+	go s.RunAlerts(ctx, 30*time.Second)
+	go s.RunCollectors(ctx)
+	s.reloadTasks()
+	go func() { <-ctx.Done(); s.stopTasks() }()
+}
+
+func (s *Server) Close() error {
+	s.stopTasks()
+	s.hub.closeAll()
+	return s.Store.Close()
+}
+
+// RunMaintenance prunes bounded storage until ctx is cancelled.
+func (s *Server) RunMaintenance(ctx context.Context) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
+	for {
+		now := s.now()
+		_ = s.Store.PruneMetrics(now.Add(-s.retention()))
+		_ = s.Store.PruneSessions(now)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+protocol.EnrolPath, s.handleEnrol)
+	mux.HandleFunc("GET "+protocol.ConnectPath, s.handleConnect)
+
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]any{"ok": true}) })
+	mux.HandleFunc("POST /api/login", s.handleLogin)
+	mux.HandleFunc("POST /api/logout", s.authed("viewer", s.handleLogout))
+	mux.HandleFunc("GET /api/me", s.authed("viewer", s.handleMe))
+	mux.HandleFunc("GET /api/controller", s.authed("viewer", s.handleControllerInfo))
+	mux.HandleFunc("GET /api/overview", s.authed("viewer", s.handleOverview))
+	mux.HandleFunc("GET /api/nodes", s.authed("viewer", s.handleNodes))
+	mux.HandleFunc("GET /api/nodes/{id}/metrics", s.authed("viewer", s.handleNodeMetrics))
+	mux.HandleFunc("POST /api/nodes/{id}/revoke", s.authed("admin", s.handleRevoke))
+	mux.HandleFunc("POST /api/pairing/lookup", s.authed("admin", s.handlePairLookup))
+	mux.HandleFunc("POST /api/pairing/approve", s.authed("admin", s.handlePairApprove))
+	mux.HandleFunc("POST /api/pairing/deny", s.authed("admin", s.handlePairDeny))
+	mux.HandleFunc("GET /api/audit", s.authed("admin", s.handleAudit))
+
+	mux.HandleFunc("POST /api/nodes/{id}/op", s.authed("viewer", s.handleOp))
+	mux.HandleFunc("GET /api/nodes/{id}/download", s.authed("viewer", s.handleDownload))
+	mux.HandleFunc("POST /api/nodes/{id}/upload", s.authed("viewer", s.handleUpload))
+	mux.HandleFunc("POST /api/ws-ticket", s.authed("viewer", s.handleWSTicket))
+	mux.HandleFunc("GET /api/ws", s.authed("viewer", s.handleWS))
+	mux.HandleFunc("POST /api/bulk", s.authed("operator", s.handleBulk))
+
+	mux.HandleFunc("POST /api/login/passkey/begin", s.handlePasskeyLoginBegin)
+	mux.HandleFunc("POST /api/login/passkey/finish", s.handlePasskeyLoginFinish)
+	mux.HandleFunc("POST /api/me/password", s.authed("viewer", s.handleChangePassword))
+	mux.HandleFunc("GET /api/me/sessions", s.authed("viewer", s.handleSessions))
+	mux.HandleFunc("POST /api/me/sessions/revoke-others", s.authed("viewer", s.handleRevokeOtherSessions))
+	mux.HandleFunc("POST /api/me/totp/setup", s.authed("viewer", s.handleTOTPSetup))
+	mux.HandleFunc("POST /api/me/totp/enable", s.authed("viewer", s.handleTOTPEnable))
+	mux.HandleFunc("POST /api/me/totp/disable", s.authed("viewer", s.handleTOTPDisable))
+	mux.HandleFunc("POST /api/me/recovery/regenerate", s.authed("viewer", s.handleRecoveryRegenerate))
+	mux.HandleFunc("GET /api/me/passkeys", s.authed("viewer", s.handlePasskeys))
+	mux.HandleFunc("POST /api/me/passkeys/begin", s.authed("viewer", s.handlePasskeyRegisterBegin))
+	mux.HandleFunc("POST /api/me/passkeys/finish", s.authed("viewer", s.handlePasskeyRegisterFinish))
+	mux.HandleFunc("POST /api/me/passkeys/delete", s.authed("viewer", s.handlePasskeyDelete))
+
+	mux.HandleFunc("GET /api/users", s.authed("admin", s.handleUsers))
+	mux.HandleFunc("POST /api/users", s.authed("admin", s.handleCreateUser))
+	mux.HandleFunc("POST /api/users/{uid}", s.authed("admin", s.handleUpdateUser))
+
+	mux.HandleFunc("GET /api/forwards", s.authed("admin", s.handleForwards))
+	mux.HandleFunc("POST /api/forwards", s.authed("admin", s.handleCreateForward))
+	mux.HandleFunc("POST /api/forwards/{fid}", s.authed("admin", s.handleUpdateForward))
+
+	mux.HandleFunc("GET /api/alerts", s.authed("viewer", s.handleAlerts))
+	mux.HandleFunc("GET /api/alert-rules", s.authed("viewer", s.handleAlertRules))
+	mux.HandleFunc("POST /api/alert-rules", s.authed("admin", s.handleSaveAlertRule))
+
+	mux.HandleFunc("GET /api/tasks", s.authed("admin", s.handleTasks))
+	mux.HandleFunc("POST /api/tasks", s.authed("admin", s.handleSaveTask))
+	mux.HandleFunc("GET /api/tasks/{tid}/runs", s.authed("admin", s.handleTaskRuns))
+
+	mux.HandleFunc("GET /api/settings", s.authed("admin", s.handleSettings))
+	mux.HandleFunc("POST /api/settings", s.authed("admin", s.handleSaveSettings))
+	mux.HandleFunc("POST /api/settings/test-webhook", s.authed("admin", s.handleTestWebhook))
+	mux.HandleFunc("GET /api/updates", s.authed("viewer", s.handleUpdates))
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, 404, "not found") })
+	if s.cfg.WebFS != nil {
+		mux.Handle("/", spaHandler(s.cfg.WebFS))
+	}
+	return s.securityHeaders(mux)
+}
+
+func (s *Server) securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Cross-Origin-Resource-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=()")
+		if s.cfg.SecureCookies {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func spaHandler(fsys fs.FS) http.Handler {
+	files := http.FileServer(http.FS(fsys))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := strings.TrimPrefix(r.URL.Path, "/")
+		if p != "" {
+			if f, err := fsys.Open(p); err == nil {
+				f.Close()
+				files.ServeHTTP(w, r)
+				return
+			}
+		}
+		r2 := r.Clone(r.Context())
+		r2.URL.Path = "/"
+		files.ServeHTTP(w, r2)
+	})
+}
+
+// clientIP honours CF-Connecting-IP only from trusted proxy addresses
+// (cloudflared on the same host / Docker bridge).
+func (s *Server) clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	addr, err := netip.ParseAddr(host)
+	if err == nil {
+		for _, p := range s.cfg.TrustedProxies {
+			if p.Contains(addr.Unmap()) {
+				if cf := r.Header.Get("CF-Connecting-IP"); cf != "" {
+					if a, err := netip.ParseAddr(cf); err == nil {
+						return a.String()
+					}
+				}
+				break
+			}
+		}
+	}
+	return host
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+
+func sha(b []byte) []byte { h := sha256.Sum256(b); return h[:] }
+
+func (s *Server) audit(actor, action, target, outcome, detail, ip string) {
+	if err := s.Store.Audit(store.AuditEntry{TS: s.now(), Actor: actor, Action: action, Target: target, Outcome: outcome, Detail: detail, IP: ip}); err != nil {
+		s.log.Error("audit write failed", "err", err)
+	}
+}

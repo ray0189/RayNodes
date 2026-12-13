@@ -1,0 +1,26 @@
+[Unit]
+Description=RayNodes privileged helper (local socket only)
+Documentation=https://github.com/raynodes/raynodes
+Before=raynodes-agent.service
+
+[Service]
+Type=simple
+# Root is required for the operations the node's policy enables (service
+# control, packages, Docker, file access, terminal as the configured user).
+# The helper listens ONLY on a unix socket, accepts only the raynodes user,
+# and enforces /etc/raynodes/agent.json independently of the agent.
+ExecStart=/usr/local/bin/raynodes-agent helper --config /etc/raynodes/agent.json
+RuntimeDirectory=raynodes
+RuntimeDirectoryMode=0750
+Restart=always
+RestartSec=3
+UMask=0022
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+RestrictRealtime=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

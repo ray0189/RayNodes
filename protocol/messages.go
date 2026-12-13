@@ -1,0 +1,110 @@
+// Package protocol defines RayNodes wire messages.
+package protocol
+
+import (
+	"crypto/sha256"
+	"time"
+
+	"github.com/hashicorp/yamux"
+)
+
+const (
+	EnrolPath       = "/agent/v1/enroll"
+	ConnectPath     = "/agent/v1/connect"
+	EnrolSigContext = "raynodes-enrol-v1"
+	EnrolExporter   = "EXPORTER-raynodes-enrol-v1"
+	MaxControlFrame = 64 << 10
+	StreamHello     = "hello"
+	StreamMetrics   = "metrics"
+	StreamRenew     = "renew"
+)
+
+// EnrolRequest proves possession of the node key by signing the TLS exporter
+// of the current inner TLS session, binding the proof to this session only.
+type EnrolRequest struct {
+	Hostname     string `json:"hostname"`
+	PublicKey    []byte `json:"public_key"`
+	Signature    []byte `json:"signature"`
+	OS           string `json:"os"`
+	Arch         string `json:"arch"`
+	AgentVersion string `json:"agent_version"`
+}
+
+type EnrolCode struct {
+	Code      string    `json:"code"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type EnrolResult struct {
+	Status  string `json:"status"` // approved | denied | expired
+	NodeID  string `json:"node_id,omitempty"`
+	CertPEM string `json:"cert_pem,omitempty"`
+}
+
+// EnrolSignedMessage is the byte string signed during enrolment.
+func EnrolSignedMessage(exporter []byte, hostname string, pub []byte) []byte {
+	h := sha256.Sum256([]byte(hostname))
+	m := append([]byte(EnrolSigContext), 0)
+	m = append(m, exporter...)
+	m = append(m, h[:]...)
+	return append(m, pub...)
+}
+
+type StreamHeader struct {
+	Type string `json:"type"`
+}
+
+type Hello struct {
+	AgentVersion string   `json:"agent_version"`
+	Hostname     string   `json:"hostname"`
+	OS           string   `json:"os"`
+	Platform     string   `json:"platform"`
+	Kernel       string   `json:"kernel"`
+	Arch         string   `json:"arch"`
+	Capabilities []string `json:"capabilities"`
+}
+
+type Metrics struct {
+	TS         time.Time `json:"ts"`
+	CPUPercent float64   `json:"cpu"`
+	MemUsed    uint64    `json:"mem_used"`
+	MemTotal   uint64    `json:"mem_total"`
+	SwapUsed   uint64    `json:"swap_used"`
+	SwapTotal  uint64    `json:"swap_total"`
+	DiskUsed   uint64    `json:"disk_used"`
+	DiskTotal  uint64    `json:"disk_total"`
+	NetRx      uint64    `json:"net_rx"`
+	NetTx      uint64    `json:"net_tx"`
+	Load1      float64   `json:"load1"`
+	Uptime     uint64    `json:"uptime"`
+	MaxTempC   *float64  `json:"max_temp_c,omitempty"`
+}
+
+type RenewResponse struct {
+	CertPEM string `json:"cert_pem,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+type StreamError struct {
+	Error string `json:"error"`
+}
+
+// YamuxConfig: heartbeats, write timeouts and per-stream flow-control windows
+// (backpressure) for the multiplexed session.
+func YamuxConfig() *yamux.Config {
+	c := yamux.DefaultConfig()
+	c.EnableKeepAlive = true
+	c.KeepAliveInterval = 20 * time.Second
+	c.ConnectionWriteTimeout = 15 * time.Second
+	c.MaxStreamWindowSize = 256 << 10
+	c.AcceptBacklog = 64
+	c.LogOutput = nil
+	c.Logger = nopLogger{}
+	return c
+}
+
+type nopLogger struct{}
+
+func (nopLogger) Print(...any)          {}
+func (nopLogger) Printf(string, ...any) {}
+func (nopLogger) Println(...any)        {}
