@@ -69,6 +69,18 @@ var migrations = []string{
 	CREATE INDEX task_runs_task ON task_runs(task_id, id);
 	CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 	INSERT INTO alert_rules(name,kind,threshold,duration_sec) VALUES ('Node offline','offline',0,300),('Disk almost full','disk',90,300),('Memory exhausted','mem',95,600);`,
+	// 3: pre-authorised, single-use enrolment tokens (only a hash is stored).
+	`CREATE TABLE enrol_tokens(
+		id TEXT PRIMARY KEY,
+		hash BLOB NOT NULL UNIQUE,
+		mode TEXT NOT NULL,
+		created_by TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL,
+		used_at INTEGER,
+		node_id TEXT NOT NULL DEFAULT '',
+		used_ip TEXT NOT NULL DEFAULT ''
+	);`,
 }
 
 func Open(path string) (*Store, error) {

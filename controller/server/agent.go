@@ -102,6 +102,10 @@ func (s *Server) handleEnrol(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	fp, _ := identity.Fingerprint(ed25519.PublicKey(req.PublicKey))
+	if req.Token != "" {
+		s.enrolWithToken(tc, &req, fp, ip)
+		return
+	}
 	p := &pairing.Pending{Hostname: req.Hostname, PublicKey: req.PublicKey, Fingerprint: fp, RemoteAddr: ip,
 		OS: req.OS, Arch: req.Arch, AgentVersion: req.AgentVersion}
 	code, err := s.pairing.Create(p)

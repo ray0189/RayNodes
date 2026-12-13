@@ -83,6 +83,7 @@ func serve(args []string) {
 	data := f.String("data", env("RAYNODES_DATA", "/var/lib/raynodes"), "data directory")
 	listen := f.String("listen", env("RAYNODES_LISTEN", "127.0.0.1:8443"), "listen address (keep on localhost; expose via Cloudflare Tunnel)")
 	origin := f.String("public-origin", env("RAYNODES_PUBLIC_ORIGIN", ""), "dashboard origin, e.g. https://management.example.com")
+	agentURL := f.String("agent-url", env("RAYNODES_AGENT_URL", ""), "public agent URL, e.g. https://nodes.example.com")
 	retention := f.Duration("metrics-retention", 7*24*time.Hour, "metrics history retention")
 	f.Parse(args)
 	if *origin == "" || !(strings.HasPrefix(*origin, "https://") || strings.HasPrefix(*origin, "http://localhost:")) {
@@ -90,7 +91,7 @@ func serve(args []string) {
 		os.Exit(2)
 	}
 	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-	s, err := server.New(server.Config{DataDir: *data, PublicOrigin: *origin, SecureCookies: true, MetricsRetention: *retention, WebFS: webFS(), Logger: log})
+	s, err := server.New(server.Config{DataDir: *data, PublicOrigin: *origin, AgentURL: *agentURL, SecureCookies: true, MetricsRetention: *retention, WebFS: webFS(), Logger: log})
 	if err != nil {
 		log.Error("startup failed", "err", err)
 		os.Exit(1)

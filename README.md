@@ -59,14 +59,24 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 
 ## Quick start
 
-Run the installer on the machine that will host the dashboard, then on each server you want to manage:
+**1. Install the controller** on the machine that will host the dashboard:
 
 ```bash
 curl -fsSLO https://github.com/ray0189/RayNodes/releases/latest/download/install.sh
-sudo bash install.sh
+sudo bash install.sh        # choose [1] Host
 ```
 
-Choose **Host** on the first machine and **Node** on the others. Each node prints a pairing code like `RAY-7KQ2-M9XD`; enter it under **Devices → Add Device** and compare the fingerprint. Full guide: [docs/INSTALL.md](docs/INSTALL.md).
+**2. Add servers with one command.** In the dashboard open **Devices → Add Device**, pick *Full management* or *Monitoring only*, confirm your password, and copy the generated command. Paste it on any Ubuntu or Debian server as root (or with sudo). The installer:
+
+- verifies its own signature and every binary against the RayNodes release key,
+- pins your controller's certificate authority,
+- shows exactly what access it grants and waits 15 seconds so you can cancel,
+- enrols with a single-use 256-bit token that expires after 10 minutes,
+- starts the services, and the device appears in the dashboard within seconds.
+
+The token is passed on standard input, never in a URL, argument or environment variable, and the command removes itself from bash history. No inbound ports are needed. Prefer manual approval? Use the **Pairing code** tab and run the installer's interactive Node mode instead.
+
+Full guide: [docs/INSTALL.md](docs/INSTALL.md).
 
 ## How it works
 

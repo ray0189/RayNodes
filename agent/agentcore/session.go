@@ -206,12 +206,7 @@ func (ns *nodeSession) fwdDial(st net.Conn, req protocol.OpRequest) {
 		reply(st, nil, err)
 		return
 	}
-	allowed := false
-	for _, t := range ns.c.Policy.NetworkAllow {
-		if t == a.Target {
-			allowed = true
-		}
-	}
+	allowed := ops.TargetAllowed(ns.c.Policy.NetworkAllow, a.Target)
 	if !allowed {
 		reply(st, nil, fmt.Errorf("target %q is not in this node's network_allow policy", a.Target))
 		return

@@ -96,6 +96,7 @@ services:
     restart: unless-stopped
     environment:
       RAYNODES_PUBLIC_ORIGIN: "$ORIGIN"
+      RAYNODES_AGENT_URL: "$AGENT_URL"
     ports: ["127.0.0.1:8443:8443"]
     volumes: ["$PREFIX/host/data:/data"]
     read_only: true
@@ -153,7 +154,7 @@ install_node() {
   install -d -m 0700 -o raynodes -g raynodes "$STATE"
   install -d -m 0750 -o root -g raynodes "$ETC"
   fetch_verified "raynodes-agent-linux-$ARCH" "$BIN/raynodes-agent"
-  configure_policy
+  [ -n "${P_PRESET:-}" ] || configure_policy
   cat > "$ETC/agent.json" <<JSON
 {
   "controller_url": "$CONTROLLER_URL",
@@ -172,13 +173,92 @@ install_node() {
 JSON
   chown root:raynodes "$ETC/agent.json"; chmod 0640 "$ETC/agent.json"   # agent can read, only root can change
   say ""; say "RayNodes Node Setup"; say ""; say "Controller URL: $CONTROLLER_URL"
-  runuser -u raynodes -- "$BIN/raynodes-agent" enrol --config "$ETC/agent.json" || die "enrolment failed"
+  if [ -n "${JOIN_TOKEN:-}" ]; then
+    # Token goes to the agent on stdin only (never argv/env), and only inside
+    # the pinned, end-to-end encrypted enrolment session.
+    runuser -u raynodes -- "$BIN/raynodes-agent" enrol --config "$ETC/agent.json" --token-stdin <<<"$JOIN_TOKEN" \
+      || { JOIN_TOKEN=""; die "enrolment failed: the install command may have expired (10 minutes) or already been used. Generate a new one in Devices > Add Device."; }
+    JOIN_TOKEN=""
+  else
+    runuser -u raynodes -- "$BIN/raynodes-agent" enrol --config "$ETC/agent.json" || die "enrolment failed"
+  fi
   for u in raynodes-helper raynodes-agent; do
     fetch_verified "$u.service" "/etc/systemd/system/$u.service"; chmod 0644 "/etc/systemd/system/$u.service"
   done
   systemctl daemon-reload
   systemctl enable --now raynodes-helper raynodes-agent
   say "Agent installed and running (systemctl status raynodes-agent)."
+}
+
+# join_install: non-interactive install from the dashboard's one-paste
+# command. Details arrive on stdin (a quoted heredoc), never as arguments.
+join_install() {
+  local line k v J_URL="" J_FP="" J_MODE=""
+  JOIN_TOKEN=""
+  [ -t 0 ] && die "--join reads the install details from standard input; copy the full command from Devices > Add Device"
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    [ -z "$line" ] && continue
+    k="${line%%=*}"; v="${line#*=}"
+    case "$k" in
+      controller) J_URL="$v";; fingerprint) J_FP="$v";; mode) J_MODE="$v";; token) JOIN_TOKEN="$v";;
+      *) die "unexpected install input";;
+    esac
+  done
+  [[ "$J_URL" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ || "$J_URL" =~ ^http://(127\.0\.0\.1|localhost):[0-9]+$ ]] || die "invalid controller URL"
+  [[ "$JOIN_TOKEN" =~ ^[A-Za-z0-9_-]{43}$ ]] || die "invalid install token"
+  [ -e "$STATE/node.key" ] && die "this server is already enrolled. To move it, run install.sh, choose Uninstall, then use a new install command."
+  case "$J_MODE" in
+    full)
+      P_TERM=true; P_TERM_USER=root; P_FILES=true; P_ROOTS='"/"'; P_DOCKER=true; P_PKG=true
+      P_ADMIN=true; P_NET=true; P_NETALLOW='"127.0.0.1:*"'
+      cat <<TXT
+
+==========================================================================
+ RayNodes will grant FULL REMOTE ADMINISTRATIVE ACCESS to this server.
+==========================================================================
+ Controller: $J_URL
+ Administrators of that dashboard will be able to:
+   - open a root terminal and run any command as root
+   - read, write and delete any file
+   - manage Docker (root-equivalent), packages, services and processes
+   - read system logs, reboot or shut down, and update the agent
+   - reach services on this server's 127.0.0.1 through private forwards
+ In practice this gives dashboard administrators root on this machine.
+ The network-facing agent still runs unprivileged; a local root helper
+ performs privileged actions and enforces /etc/raynodes/agent.json.
+ Narrow this at any time by editing that file and restarting:
+   systemctl restart raynodes-helper raynodes-agent
+TXT
+      ;;
+    monitor)
+      P_TERM=false; P_TERM_USER=""; P_FILES=false; P_ROOTS=""; P_DOCKER=false; P_PKG=false
+      P_ADMIN=false; P_NET=false; P_NETALLOW=""
+      cat <<TXT
+
+==========================================================================
+ RayNodes will install in MONITORING-ONLY mode.
+==========================================================================
+ Controller: $J_URL
+ The dashboard will see metrics and system information only. No remote
+ terminal, file, Docker, package, service, power or network access.
+TXT
+      ;;
+    *) die "invalid mode";;
+  esac
+  local delay="${RAYNODES_CONFIRM_DELAY:-15}"
+  [[ "$delay" =~ ^[0-9]+$ ]] || delay=15
+  say " Running this as root is your local approval. Continuing in $delay seconds;"
+  say " press Ctrl+C now to cancel. Nothing has been changed yet."
+  say "=========================================================================="
+  sleep "$delay"
+  P_PRESET=1 CONTROLLER_URL="$J_URL" CA_FP="$J_FP" install_node
+  sleep 3
+  if systemctl is-active --quiet raynodes-agent && systemctl is-active --quiet raynodes-helper; then
+    say ""; say "Done. This server is connected and now appears in your RayNodes dashboard."
+  else
+    die "services did not start; see: journalctl -u raynodes-agent -u raynodes-helper"
+  fi
 }
 
 yesno() { local a; read -rp "$1 [y/N] " a; [[ "$a" =~ ^[Yy] ]] && echo true || echo false; }
@@ -228,6 +308,13 @@ update() {
     cp -p "$PREFIX/host/raynodes-controller" "$PREFIX/host/raynodes-controller.prev"
     cp -a "$PREFIX/host/data" "$PREFIX/host/data.backup-$(date +%Y%m%d%H%M%S)"
     fetch_verified "raynodes-controller-linux-$ARCH" "$PREFIX/host/raynodes-controller"
+    # Older installs: pass the saved agent URL to the controller (used for install commands).
+    if [ -s "$PREFIX/host/agent_url" ] && ! grep -q RAYNODES_AGENT_URL "$PREFIX/host/docker-compose.yml"; then
+      local au; au="$(head -n1 "$PREFIX/host/agent_url")"
+      if [[ "$au" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+        sed -i "s#^\(      RAYNODES_PUBLIC_ORIGIN: .*\)\$#\1\n      RAYNODES_AGENT_URL: \"$au\"#" "$PREFIX/host/docker-compose.yml"
+      fi
+    fi
     (cd "$PREFIX/host" && compose build -q && compose up -d)
     say "Controller updated (data backup kept next to data/)."
   fi
@@ -253,6 +340,7 @@ uninstall() {
 
 main() {
   need_root; detect_platform
+  if [ "${1:-}" = "--join" ]; then join_install; exit 0; fi
   cat <<'MENU'
 Welcome to RayNodes
 

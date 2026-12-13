@@ -20,7 +20,7 @@ jobs:
           # multi-line PEM is embedded via a file to keep ldflags simple
           PUBKEY="$(awk '/^RELEASE_PUBKEY=/{f=1} f{print} /END PUBLIC KEY/{exit}' install.sh | sed "s/^RELEASE_PUBKEY='//; s/'$//")"
           for a in amd64 arm64; do
-            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/raynodes/raynodes/controller/server.Version=$V" -o dist/raynodes-controller-linux-$a ./controller/cmd/raynodes-controller
+            CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/raynodes/raynodes/controller/server.Version=$V -X github.com/raynodes/raynodes/controller/server.ReleaseRepo=${GITHUB_REPOSITORY} -X 'github.com/raynodes/raynodes/controller/server.ReleasePubKey=$PUBKEY'" -o dist/raynodes-controller-linux-$a ./controller/cmd/raynodes-controller
             CGO_ENABLED=0 GOOS=linux GOARCH=$a go build -trimpath -buildvcs=false -ldflags "-s -w -buildid= -X github.com/raynodes/raynodes/agent/agentcore.Version=$V -X github.com/raynodes/raynodes/agent/agentcore.ReleaseRepo=${GITHUB_REPOSITORY} -X 'github.com/raynodes/raynodes/agent/agentcore.ReleasePubKey=$PUBKEY'" -o dist/raynodes-agent-linux-$a ./agent/cmd/raynodes-agent
           done
           cp install.sh deployment/raynodes-agent.service deployment/raynodes-helper.service deployment/Dockerfile.runtime dist/

@@ -38,10 +38,16 @@ type env struct {
 	csrf string
 }
 
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvCfg(t, nil) }
+
+func newEnvCfg(t *testing.T, mut func(*server.Config)) *env {
 	t.Helper()
-	s, err := server.New(server.Config{DataDir: t.TempDir(), PublicOrigin: origin, Argon: fastArgon,
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	cfg := server.Config{DataDir: t.TempDir(), PublicOrigin: origin, Argon: fastArgon,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if mut != nil {
+		mut(&cfg)
+	}
+	s, err := server.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +101,7 @@ type enrolRun struct {
 func (e *env) startEnrol(ctx context.Context, c *agentcore.Config) *enrolRun {
 	r := &enrolRun{code: make(chan agentcore.CodeInfo, 1), done: make(chan error, 1)}
 	go func() {
-		id, err := agentcore.Enrol(ctx, c, func(ci agentcore.CodeInfo) { r.code <- ci })
+		id, err := agentcore.Enrol(ctx, c, "", func(ci agentcore.CodeInfo) { r.code <- ci })
 		r.id = id
 		r.done <- err
 	}()
@@ -254,7 +260,7 @@ func TestWrongControllerFingerprintFailsClosed(t *testing.T) {
 	other, _ := pki.NewCA()
 	c := e.agentCfg()
 	c.CAFingerprint = other.Fingerprint()
-	_, err := agentcore.Enrol(context.Background(), c, func(agentcore.CodeInfo) { t.Error("got code despite MITM") })
+	_, err := agentcore.Enrol(context.Background(), c, "", func(agentcore.CodeInfo) { t.Error("got code despite MITM") })
 	if err == nil {
 		t.Fatal("enrolment succeeded against wrong controller")
 	}

@@ -28,7 +28,14 @@ type EnrolRequest struct {
 	OS           string `json:"os"`
 	Arch         string `json:"arch"`
 	AgentVersion string `json:"agent_version"`
+	// Token is an optional pre-authorised enrolment token (base64url, 256
+	// bits). It travels only inside the pinned inner TLS session. With a
+	// valid token the controller answers with an EnrolResult directly.
+	Token string `json:"token,omitempty"`
 }
+
+// EnrolTokenBytes is the size of a pre-authorised enrolment token.
+const EnrolTokenBytes = 32
 
 type EnrolCode struct {
 	Code      string    `json:"code"`

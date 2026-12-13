@@ -30,9 +30,17 @@ import (
 
 var Version = "dev"
 
+// Set at release build time (ldflags). Install commands are only offered by
+// signed release builds, so every command pins a verifiable release.
+var (
+	ReleaseRepo   = ""
+	ReleasePubKey = ""
+)
+
 type Config struct {
 	DataDir          string
 	PublicOrigin     string // e.g. https://management.example.com (required for state-changing requests)
+	AgentURL         string // public URL agents dial, e.g. https://nodes.example.com (optional; else settings)
 	MetricsRetention time.Duration
 	Argon            auth.Params
 	SecureCookies    bool
@@ -142,6 +150,7 @@ func (s *Server) RunMaintenance(ctx context.Context) {
 		now := s.now()
 		_ = s.Store.PruneMetrics(now.Add(-s.retention()))
 		_ = s.Store.PruneSessions(now)
+		_ = s.Store.PurgeEnrolTokens(now)
 		select {
 		case <-ctx.Done():
 			return
@@ -164,6 +173,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes", s.authed("viewer", s.handleNodes))
 	mux.HandleFunc("GET /api/nodes/{id}/metrics", s.authed("viewer", s.handleNodeMetrics))
 	mux.HandleFunc("POST /api/nodes/{id}/revoke", s.authed("admin", s.handleRevoke))
+	mux.HandleFunc("POST /api/enrol-tokens", s.authed("admin", s.handleEnrolTokenCreate))
+	mux.HandleFunc("GET /api/enrol-tokens/{id}", s.authed("admin", s.handleEnrolTokenStatus))
 	mux.HandleFunc("POST /api/pairing/lookup", s.authed("admin", s.handlePairLookup))
 	mux.HandleFunc("POST /api/pairing/approve", s.authed("admin", s.handlePairApprove))
 	mux.HandleFunc("POST /api/pairing/deny", s.authed("admin", s.handlePairDeny))

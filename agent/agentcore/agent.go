@@ -103,7 +103,11 @@ var ErrExpired = errors.New("pairing code expired")
 
 // Enrol performs the trust bootstrap: pinned-CA inner TLS, proof of key
 // possession bound to the TLS session, then waits for admin approval.
-func Enrol(ctx context.Context, c *Config, onCode func(CodeInfo)) (string, error) {
+// Enrol enrols this node. With token == "" an administrator approves the
+// displayed pairing code; with a pre-authorised install-command token the
+// controller approves immediately. Either way the token or code is only
+// exchanged inside the pinned inner TLS session.
+func Enrol(ctx context.Context, c *Config, token string, onCode func(CodeInfo)) (string, error) {
 	c.defaults()
 	if identity.NormalizeFingerprint(c.CAFingerprint) == "" {
 		return "", errors.New("controller CA fingerprint is required")
@@ -142,18 +146,23 @@ func Enrol(ctx context.Context, c *Config, onCode func(CodeInfo)) (string, error
 	}
 	host := c.hostname()
 	req := protocol.EnrolRequest{Hostname: host, PublicKey: pub, OS: runtime.GOOS, Arch: runtime.GOARCH, AgentVersion: Version,
-		Signature: ed25519.Sign(key, protocol.EnrolSignedMessage(exp, host, pub))}
-	if err := frame.WriteJSON(tc, req); err != nil {
+		Signature: ed25519.Sign(key, protocol.EnrolSignedMessage(exp, host, pub)), Token: token}
+	err = frame.WriteJSON(tc, req)
+	req.Token = ""
+	if err != nil {
 		return "", err
 	}
-	var code protocol.EnrolCode
-	tc.SetReadDeadline(time.Now().Add(20 * time.Second))
-	if err := frame.ReadJSON(tc, &code, protocol.MaxControlFrame); err != nil {
-		return "", fmt.Errorf("enrolment rejected: %w", err)
+	if token == "" {
+		var code protocol.EnrolCode
+		tc.SetReadDeadline(time.Now().Add(20 * time.Second))
+		if err := frame.ReadJSON(tc, &code, protocol.MaxControlFrame); err != nil {
+			return "", fmt.Errorf("enrolment rejected: %w", err)
+		}
+		onCode(CodeInfo{Code: code.Code, ExpiresAt: code.ExpiresAt, NodeFingerprint: fp})
+		tc.SetReadDeadline(time.Now().Add(time.Until(code.ExpiresAt) + 30*time.Second))
+	} else {
+		tc.SetReadDeadline(time.Now().Add(30 * time.Second))
 	}
-	onCode(CodeInfo{Code: code.Code, ExpiresAt: code.ExpiresAt, NodeFingerprint: fp})
-
-	tc.SetReadDeadline(time.Now().Add(time.Until(code.ExpiresAt) + 30*time.Second))
 	stop := context.AfterFunc(ctx, func() { tc.Close() })
 	defer stop()
 	var res protocol.EnrolResult

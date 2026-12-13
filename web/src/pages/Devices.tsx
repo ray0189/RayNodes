@@ -1,6 +1,6 @@
-import { useState } from 'react'
-import { api, op, openStream, type Metrics, type Node, type Overview } from '../api'
-import { Bar, Empty, fmtBytes, fmtTime, fmtUptime, Modal, pct, StreamOutput, useAction, useConfirm, useMe, usePoll } from '../ui'
+import { useEffect, useState } from 'react'
+import { api, ApiError, op, openStream, type Metrics, type Node, type Overview } from '../api'
+import { Bar, Empty, fmtBytes, fmtTime, fmtUptime, Modal, pct, StreamOutput, useAction, useConfirm, useMe, usePoll, useToast } from '../ui'
 
 const Card = ({ label, value, tone, sub }: { label: string; value: number | string; tone?: string; sub?: string }) =>
   <div className={`card ${tone ?? ''}`}><div className="v">{value}</div><div className="l">{label}</div>{sub && <div className="s">{sub}</div>}</div>
@@ -64,10 +64,82 @@ export function DevicesPage() {
 type Pending = { hostname: string; fingerprint: string; remote_addr: string; os: string; arch: string; agent_version: string; expires_at: string }
 
 function AddDevice({ onClose }: { onClose: () => void }) {
+  const [tab, setTab] = useState<'command' | 'code'>('command')
+  return <Modal title="Add Device" onClose={onClose} wide>
+    <div className="tabs">
+      <button className={tab === 'command' ? 'active' : ''} onClick={() => setTab('command')}>Install command</button>
+      <button className={tab === 'code' ? 'active' : ''} onClick={() => setTab('code')}>Pairing code</button>
+    </div>
+    {tab === 'command' ? <InstallCommand onClose={onClose} /> : <PairingCode onClose={onClose} />}
+  </Modal>
+}
+
+type TokenStatus = { status: 'pending' | 'used' | 'connected' | 'expired'; hostname?: string; online?: boolean; node_id?: string }
+
+function InstallCommand({ onClose }: { onClose: () => void }) {
+  const [mode, setMode] = useState<'full' | 'monitor'>('full')
+  const [agentURL, setAgentURL] = useState(''), [needURL, setNeedURL] = useState(false)
+  const [cmd, setCmd] = useState<{ id: string; command: string; expires_at: string } | null>(null)
+  const [st, setSt] = useState<TokenStatus | null>(null), [copied, setCopied] = useState(false), [now, setNow] = useState(Date.now())
+  const confirm = useConfirm(), toast = useToast()
+  useEffect(() => {
+    if (!cmd || st?.status === 'connected' || st?.status === 'expired') return
+    const t = setInterval(async () => {
+      setNow(Date.now())
+      try { setSt(await api<TokenStatus>('GET', `/api/enrol-tokens/${cmd.id}`)) } catch { /* keep polling */ }
+    }, 2000)
+    return () => clearInterval(t)
+  }, [cmd, st?.status])
+  const generate = async () => {
+    const c = await confirm('Generate install command', mode === 'full'
+      ? <>The command grants <b>full administrative access</b> (root terminal, files, Docker, packages, services, power) on the server where it is run. It works once and expires in 10 minutes.</>
+      : <>The command installs a <b>monitoring-only</b> agent. It works once and expires in 10 minutes.</>)
+    if (!c) return
+    try {
+      setCmd(await api('POST', '/api/enrol-tokens', { mode, agent_url: agentURL || undefined, ...c })); setSt(null); setCopied(false)
+    } catch (e) {
+      if (e instanceof ApiError && e.data?.need_agent_url) setNeedURL(true)
+      toast((e as Error).message, true)
+    }
+  }
+  const copy = async () => { await navigator.clipboard.writeText(cmd!.command); setCopied(true) }
+  const left = cmd ? Math.max(0, Math.round((Date.parse(cmd.expires_at) - now) / 1000)) : 0
+
+  if (st?.status === 'connected') return <>
+    <p className="ok big-text">✓ {st.hostname} is connected{st.online ? ' and online' : ''}.</p>
+    <p className="muted">It has been added to your devices with an end-to-end encrypted, mutually authenticated connection.</p>
+    <div className="row"><span /><button className="primary" onClick={onClose}>Done</button></div>
+  </>
+  if (cmd) return <>
+    <p>Run this on the Linux server (Ubuntu or Debian) as <b>root</b> or a user with <b>sudo</b>:</p>
+    <textarea className="console cmdbox" readOnly value={cmd.command} onFocus={e => e.target.select()} />
+    <div className="row">
+      <span className="muted small">{left > 0 ? <>Single use · expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</> : 'Expired'}
+        {' · '}{st?.status === 'used' ? 'Enrolling…' : st?.status === 'expired' || left === 0 ? <span className="err">expired: generate a new one</span> : 'Waiting for the server…'}</span>
+      <span><button onClick={() => { setCmd(null); setSt(null) }}>Start over</button>{' '}<button className="primary" onClick={copy}>{copied ? 'Copied ✓' : 'Copy command'}</button></span>
+    </div>
+    <p className="muted small">The installer verifies its own signature and every binary against the RayNodes release key, pins this controller's certificate authority, and shows what access it grants before changing anything. The one-time token is passed on standard input, so it stays out of URLs, process lists and logs, and the command removes itself from bash history.</p>
+  </>
+  return <>
+    <div className="choice">
+      <label className={mode === 'full' ? 'on' : ''}><input type="radio" checked={mode === 'full'} onChange={() => setMode('full')} />
+        <b>Full management</b> <span className="badge">recommended</span>
+        <div className="muted small">Root terminal, files, Docker, packages, services, processes, logs, reboot/shutdown, agent updates, private networking to the server's own localhost services.</div></label>
+      <label className={mode === 'monitor' ? 'on' : ''}><input type="radio" checked={mode === 'monitor'} onChange={() => setMode('monitor')} />
+        <b>Monitoring only</b>
+        <div className="muted small">Metrics and system information only. No remote commands or changes.</div></label>
+    </div>
+    {needURL && <label className="form-col">Public agent URL (the Cloudflare hostname agents connect to)
+      <input placeholder="https://nodes.example.com" value={agentURL} onChange={e => setAgentURL(e.target.value.trim())} /></label>}
+    <div className="row"><span className="muted small">You'll be asked to confirm your password{' '}(and 2FA code if enabled).</span>
+      <button className="primary" onClick={generate}>Generate install command</button></div>
+  </>
+}
+
+function PairingCode({ onClose }: { onClose: () => void }) {
   const [code, setCode] = useState(''), [p, setP] = useState<Pending | null>(null), [done, setDone] = useState('')
   const act = useAction(), confirm = useConfirm()
-  return <Modal title="Add Device" onClose={onClose}>
-    {done ? <><p className="ok">Device approved and enrolled: <span className="mono">{done}</span></p><button className="primary" onClick={onClose}>Done</button></> : !p ? <>
+  return done ? <><p className="ok">Device approved and enrolled: <span className="mono">{done}</span></p><button className="primary" onClick={onClose}>Done</button></> : !p ? <>
       <p className="muted">Run the installer on the server in Node mode, then enter the pairing code it shows.</p>
       <input className="mono big" placeholder="RAY-XXXX-XXXX" value={code} onChange={e => setCode(e.target.value)} autoFocus />
       <div className="row"><span /><button className="primary" onClick={() => act(async () => setP(await api<Pending>('POST', '/api/pairing/lookup', { code })))}>Continue</button></div>
@@ -79,8 +151,7 @@ function AddDevice({ onClose }: { onClose: () => void }) {
         <button onClick={() => act(async () => { await api('POST', '/api/pairing/deny', { code }); onClose() }, 'Device denied')}>Deny</button>
         <button className="primary" onClick={async () => { const c = await confirm('Approve device', <>Enrol <b>{p.hostname}</b> and issue it a certificate?</>); if (c) act(async () => setDone((await api<{ node_id: string }>('POST', '/api/pairing/approve', { code, fingerprint: p.fingerprint, ...c })).node_id)) }}>Approve device</button>
       </div>
-    </>}
-  </Modal>
+    </>
 }
 
 function Spark({ data, label, fmt }: { data: number[]; label: string; fmt: (n: number) => string }) {

@@ -2,13 +2,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,6 +31,7 @@ func main() {
 		cfgPath := f.String("config", "/etc/raynodes/agent.json", "agent config")
 		url := f.String("controller", "", "controller agent URL (overrides config)")
 		fp := f.String("fingerprint", "", "controller CA fingerprint (overrides config)")
+		tokenStdin := f.Bool("token-stdin", false, "read a pre-authorised install token from stdin (never pass it as an argument)")
 		f.Parse(os.Args[2:])
 		c := load(*cfgPath)
 		if *url != "" {
@@ -39,13 +43,28 @@ func main() {
 		if agentcore.Enrolled(c) {
 			fatal(errors.New("node is already enrolled; remove the state directory to re-enrol"))
 		}
-		id, err := agentcore.Enrol(ctx, c, func(ci agentcore.CodeInfo) {
+		token := ""
+		if *tokenStdin {
+			line, err := bufio.NewReader(io.LimitReader(os.Stdin, 256)).ReadString('\n')
+			if err != nil && !errors.Is(err, io.EOF) {
+				fatal(err)
+			}
+			token = strings.TrimSpace(line)
+			if token == "" {
+				fatal(errors.New("no token on stdin"))
+			}
+			fmt.Println("Controller identity will be verified against the pinned CA fingerprint...")
+		}
+		id, err := agentcore.Enrol(ctx, c, token, func(ci agentcore.CodeInfo) {
 			fmt.Printf("\nController reachable\nController identity verified (pinned CA fingerprint)\nCryptographic identity generated\nSecure enrolment session established\n\n")
 			fmt.Printf("Your pairing code:\n\n    %s\n\n", ci.Code)
 			fmt.Printf("Node fingerprint (compare in the dashboard):\n    %s\n\n", ci.NodeFingerprint)
 			fmt.Printf("Open the management dashboard, select Add Device and enter this code.\nThe code expires at %s.\n\nWaiting for administrator approval...\n", ci.ExpiresAt.Local().Format(time.Kitchen))
 		})
 		if err != nil {
+			if token != "" && errors.Is(err, agentcore.ErrDenied) {
+				fatal(errors.New("install command rejected: it has expired, was already used, or was not issued by this controller"))
+			}
 			fatal(err)
 		}
 		fmt.Printf("\nApproved. Node ID: %s\n", id)

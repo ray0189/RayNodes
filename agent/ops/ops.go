@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strconv"
 	"time"
 
 	"github.com/raynodes/raynodes/protocol"
@@ -177,4 +178,27 @@ func decodeArgs(raw json.RawMessage, v any) error {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
 	return nil
+}
+
+// TargetAllowed reports whether host:port is permitted by allow. Entries are
+// exact "host:port" or "host:*" (any port on that exact host). Hostnames are
+// compared literally; nothing is resolved or pattern-matched beyond that.
+func TargetAllowed(allow []string, target string) bool {
+	host, port, err := net.SplitHostPort(target)
+	if err != nil || host == "" || port == "" {
+		return false
+	}
+	if p, err := strconv.Atoi(port); err != nil || p < 1 || p > 65535 {
+		return false
+	}
+	for _, a := range allow {
+		ah, ap, err := net.SplitHostPort(a)
+		if err != nil {
+			continue
+		}
+		if ah == host && (ap == port || ap == "*") {
+			return true
+		}
+	}
+	return false
 }
