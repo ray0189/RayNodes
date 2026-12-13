@@ -9,10 +9,11 @@ import { ServicesPage } from './pages/Services'
 import { NetworkingPage } from './pages/Networking'
 import { AutomationPage } from './pages/Automation'
 import { AlertsPage } from './pages/Alerts'
+import { UptimePage } from './pages/Uptime'
 import { SecurityPage } from './pages/Security'
 import { SettingsPage } from './pages/Settings'
 
-const NAV = [['overview', 'Overview'], ['devices', 'Devices'], ['terminal', 'Terminal'], ['docker', 'Docker'], ['files', 'Files'], ['services', 'Services'], ['networking', 'Networking'], ['automation', 'Automation'], ['alerts', 'Alerts'], ['security', 'Security'], ['settings', 'Settings']] as const
+const NAV = [['overview', 'Overview'], ['devices', 'Devices'], ['terminal', 'Terminal'], ['docker', 'Docker'], ['files', 'Files'], ['services', 'Services'], ['networking', 'Networking'], ['automation', 'Automation'], ['uptime', 'Uptime'], ['alerts', 'Alerts'], ['security', 'Security'], ['settings', 'Settings']] as const
 type Page = (typeof NAV)[number][0]
 
 export default function App() {
@@ -33,7 +34,7 @@ export default function App() {
       </aside>
       <main><PageBoundary key={page}>{{
         overview: <OverviewPage go={p => setPage(p as Page)} />, devices: <DevicesPage />, terminal: <TerminalPage />, docker: <DockerPage />, files: <FilesPage />,
-        services: <ServicesPage />, networking: <NetworkingPage />, automation: <AutomationPage />, alerts: <AlertsPage />, security: <SecurityPage refreshMe={refreshMe} />, settings: <SettingsPage />,
+        services: <ServicesPage />, networking: <NetworkingPage />, automation: <AutomationPage />, uptime: <UptimePage />, alerts: <AlertsPage />, security: <SecurityPage refreshMe={refreshMe} />, settings: <SettingsPage />,
       }[page]}</PageBoundary></main>
     </div>
   </ConfirmProvider></ToastProvider></MeCtx.Provider>

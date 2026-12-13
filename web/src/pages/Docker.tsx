@@ -51,13 +51,40 @@ function Stacks({ node }: { node: string }) {
   if (!s) return <Empty>Loading…</Empty>
   if (!s.length) return <Empty>No Docker Compose projects found on this node.</Empty>
   const run = (p: string, a: string) => act(async () => setOut({ t: `${a} ${p}`, ws: await openStream(node, 'docker.stack', { project: p, action: a }) }))
+  const [ed, setEd] = useState<string | null>(null)
   return <>
     <table><thead><tr><th>Project</th><th>Directory</th><th>Running</th><th>Services</th><th /></tr></thead><tbody>
       {s.map(x => <tr key={x.name}><td><b>{x.name}</b></td><td className="mono small">{x.working_dir}</td><td>{x.running}/{x.total}</td><td className="small">{[...new Set(x.services ?? [])].join(', ')}</td>
-        <td className="actions">{['up', 'restart', 'pull', 'down'].map(a => <button key={a} className={`small ${a === 'down' ? 'danger' : ''}`} onClick={() => run(x.name, a)}>{a}</button>)}</td></tr>)}
+        <td className="actions"><button className="small" onClick={() => setEd(x.name)}>Edit</button>{['up', 'restart', 'pull', 'down'].map(a => <button key={a} className={`small ${a === 'down' ? 'danger' : ''}`} onClick={() => run(x.name, a)}>{a}</button>)}</td></tr>)}
     </tbody></table>
     {out && <Modal title={`docker compose ${out.t}`} onClose={() => { setOut(null); load() }} wide><StreamOutput ws={out.ws} /></Modal>}
+    {ed && <ComposeEditor node={node} project={ed} onClose={() => setEd(null)} onApply={() => { const p = ed; setEd(null); run(p, 'up') }} />}
   </>
+}
+
+type CF = { file: string; files: string[]; content: string; sha256: string }
+function ComposeEditor({ node, project, onClose, onApply }: { node: string; project: string; onClose: () => void; onApply: () => void }) {
+  const [f, setF] = useState<CF | null>(null), [text, setText] = useState(''), [err, setErr] = useState('')
+  const act = useAction(), confirm = useConfirm()
+  const load = (file?: string) => act(async () => { const r = await op<CF>(node, 'docker.compose.read', { project, file }); setF(r); setText(r.content); setErr('') })
+  useEffect(() => { load() }, [project]) // eslint-disable-line
+  const dirty = f != null && text !== f.content
+  const save = async (apply: boolean) => {
+    const c = await confirm('Save compose file', <>Validate and save <code>{f!.file}</code>{apply ? ' and run docker compose up -d' : ''}? The previous version is kept as a backup next to it.</>, true)
+    if (!c) return
+    try { const r = await op<{ sha256: string }>(node, 'docker.compose.write', { project, file: f!.file, content: text, sha256: f!.sha256 }, c); setF({ ...f!, content: text, sha256: r.sha256 }); setErr(''); if (apply) onApply() }
+    catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+  }
+  return <Modal title={`Edit ${project}`} onClose={() => { if (!dirty || window.confirm('Discard unsaved changes?')) onClose() }} wide>
+    {!f ? <Empty>Loading…</Empty> : <>
+      <div className="row small"><span className="mono">{f.file}</span>{f.files.length > 1 && <select value={f.file} onChange={e => load(e.target.value)}>{f.files.map(x => <option key={x}>{x}</option>)}</select>}</div>
+      <textarea className="cmdbox code-editor" spellCheck={false} value={text} onChange={e => setText(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Tab') { e.preventDefault(); const t = e.currentTarget, a = t.selectionStart; setText(text.slice(0, a) + '  ' + text.slice(t.selectionEnd)); requestAnimationFrame(() => t.setSelectionRange(a + 2, a + 2)) } }} />
+      {err && <pre className="console err">{err}</pre>}
+      <div className="row"><span className="muted small">Checked with <code>docker compose config</code> before saving. Values here may include secrets; they are never written to the audit log.</span>
+        <span><button disabled={!dirty} onClick={() => setText(f.content)}>Revert</button>{' '}<button disabled={!dirty} onClick={() => save(false)}>Save</button>{' '}<button className="primary" disabled={!dirty} onClick={() => save(true)}>Save & deploy</button></span></div>
+    </>}
+  </Modal>
 }
 
 function Raw({ node, kind }: { node: string; kind: 'Images' | 'Volumes' | 'Networks' }) {

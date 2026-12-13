@@ -131,6 +131,7 @@ func New(cfg Config) (*Server, error) {
 func (s *Server) Start(ctx context.Context) {
 	go s.RunMaintenance(ctx)
 	go s.RunAlerts(ctx, 30*time.Second)
+	go s.RunUptime(ctx)
 	go s.RunCollectors(ctx)
 	s.reloadTasks()
 	go func() { <-ctx.Done(); s.stopTasks() }()
@@ -151,6 +152,7 @@ func (s *Server) RunMaintenance(ctx context.Context) {
 		_ = s.Store.PruneMetrics(now.Add(-s.retention()))
 		_ = s.Store.PruneSessions(now)
 		_ = s.Store.PurgeEnrolTokens(now)
+		_ = s.Store.PurgeMonitorResults(now.Add(-30 * 24 * time.Hour))
 		select {
 		case <-ctx.Done():
 			return
@@ -173,6 +175,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes", s.authed("viewer", s.handleNodes))
 	mux.HandleFunc("GET /api/nodes/{id}/metrics", s.authed("viewer", s.handleNodeMetrics))
 	mux.HandleFunc("POST /api/nodes/{id}/revoke", s.authed("admin", s.handleRevoke))
+	mux.HandleFunc("GET /api/monitors", s.authed("viewer", s.handleMonitors))
+	mux.HandleFunc("POST /api/monitors", s.authed("admin", s.handleMonitorSave))
+	mux.HandleFunc("POST /api/monitors/test", s.authed("admin", s.handleMonitorTest))
 	mux.HandleFunc("POST /api/nodes/update-agents", s.authed("admin", s.handleUpdateAgents))
 	mux.HandleFunc("GET /api/notify/channels", s.authed("admin", s.handleNotifyList))
 	mux.HandleFunc("POST /api/notify/channels", s.authed("admin", s.handleNotifySave))

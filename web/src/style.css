@@ -72,3 +72,8 @@ code { font: 12px ui-monospace, Menlo, monospace; background: var(--bg); padding
 textarea.cmdbox { width: 100%; height: 190px; resize: vertical; border: none; }
 .big-text { font-size: 18px; font-weight: 600; }
 .choice input[type=radio] { width: auto; display: inline-block; vertical-align: middle; }
+.beats { display: flex; gap: 2px; align-items: center; min-width: 180px; }
+.beats .b { width: 4px; height: 18px; border-radius: 2px; display: inline-block; }
+.beats .b.up { background: #22a05a; }
+.beats .b.down { background: #d64545; }
+textarea.code-editor { min-height: 55vh; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; tab-size: 2; white-space: pre; }

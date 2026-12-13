@@ -93,6 +93,28 @@ var migrations = []string{
 		service TEXT NOT NULL DEFAULT '',
 		created_at INTEGER NOT NULL
 	);`,
+	// 5: uptime monitors
+	`CREATE TABLE monitors(
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		target TEXT NOT NULL,
+		interval_sec INTEGER NOT NULL,
+		timeout_sec INTEGER NOT NULL,
+		expect_status INTEGER NOT NULL DEFAULT 0,
+		keyword TEXT NOT NULL DEFAULT '',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		created_at INTEGER NOT NULL
+	);
+	CREATE TABLE monitor_results(
+		monitor_id INTEGER NOT NULL,
+		ts INTEGER NOT NULL,
+		up INTEGER NOT NULL,
+		ms INTEGER NOT NULL,
+		detail TEXT NOT NULL DEFAULT '',
+		cert_days INTEGER
+	);
+	CREATE INDEX monitor_results_idx ON monitor_results(monitor_id, ts);`,
 }
 
 func Open(path string) (*Store, error) {

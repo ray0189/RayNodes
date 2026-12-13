@@ -35,10 +35,11 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 | **Remote terminal** | Full PTY in the browser, multiple tabs, runs as a user you choose per server |
 | **Files** | Browse, edit, upload and download inside folders the server allows |
 | **Services & logs** | systemd start/stop/restart/enable, live journal, processes |
-| **Docker** | Containers, stats, logs, Compose stacks, images, volumes, networks |
+| **Docker** | Containers, stats, logs, images, volumes, networks; Compose stacks with an in-browser editor (validated before saving, automatic backups) |
 | **Updates & power** | apt updates, reboot/shutdown, signed agent upgrades for one device or the whole fleet |
 | **Automation** | Run a command on many servers at once; cron-scheduled tasks with history |
 | **Private networking** | Forward a port from one node to a service on another, encrypted node-to-node |
+| **Uptime monitoring** | HTTP(S), keyword and TCP checks with 24 h / 7 day uptime, response times, heartbeat bars and TLS-expiry warnings |
 | **Alerts & notifications** | Offline, CPU, memory, disk, swap and temperature rules, sent to ntfy, Gotify, Telegram, Discord, Slack, email or webhooks. Also notifies on new devices, security changes and releases |
 | **Cloudflare Tunnel** | Optional, from the dashboard: use your existing tunnel or create one. RayNodes only *adds* its two hostnames and never changes your other routes or DNS |
 | **Access control** | Users, roles, per-server permissions, passkeys, TOTP + recovery codes, full audit log |

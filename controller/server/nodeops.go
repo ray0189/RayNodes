@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -122,6 +123,13 @@ var secretArg = regexp.MustCompile(`(?i)"(content|password|secret|token)"\s*:\s*
 
 // auditDetail summarises args without file contents or secret-looking fields.
 func auditDetail(op string, args json.RawMessage) string {
+	if op == "docker.compose.write" {
+		// Compose files often hold secrets: record what changed, not the content.
+		var a struct{ Project, File, Content string }
+		_ = json.Unmarshal(args, &a)
+		h := sha256.Sum256([]byte(a.Content))
+		return fmt.Sprintf("%s project=%s file=%s bytes=%d sha256=%x", op, truncate(a.Project, 80), truncate(a.File, 200), len(a.Content), h[:8])
+	}
 	d := secretArg.ReplaceAllString(string(args), `"$1":"<redacted>"`)
 	if len(d) > 400 {
 		d = d[:400] + "…"
