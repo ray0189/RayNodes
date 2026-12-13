@@ -112,17 +112,18 @@ type System struct {
 
 // Sample is one full observation. Pointers/slices are nil when unavailable.
 type Sample struct {
-	TS      time.Time `json:"ts"`
-	CPU     *CPU      `json:"cpu,omitempty"`
-	Mem     *Mem      `json:"mem,omitempty"`
-	PSI     *PSI      `json:"psi,omitempty"`
-	Mounts  []Mount   `json:"mounts,omitempty"`
-	Disks   []DiskIO  `json:"disks,omitempty"`
-	Net     []NetIf   `json:"net,omitempty"`
-	Sensors []Sensor  `json:"sensors,omitempty"`
-	GPUs    []GPU     `json:"gpus,omitempty"`
-	Top     []Proc    `json:"top,omitempty"`
-	Sys     *System   `json:"sys,omitempty"`
+	TS         time.Time   `json:"ts"`
+	CPU        *CPU        `json:"cpu,omitempty"`
+	Mem        *Mem        `json:"mem,omitempty"`
+	PSI        *PSI        `json:"psi,omitempty"`
+	Mounts     []Mount     `json:"mounts,omitempty"`
+	Disks      []DiskIO    `json:"disks,omitempty"`
+	Net        []NetIf     `json:"net,omitempty"`
+	Sensors    []Sensor    `json:"sensors,omitempty"`
+	GPUs       []GPU       `json:"gpus,omitempty"`
+	Top        []Proc      `json:"top,omitempty"`
+	Sys        *System     `json:"sys,omitempty"`
+	Containers []Container `json:"containers,omitempty"`
 	// Errors names collectors that failed this round (no details: no paths).
 	Errors []string `json:"errors,omitempty"`
 }

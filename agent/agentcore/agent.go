@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -311,6 +312,27 @@ func runSession(ctx context.Context, c *Config) error {
 			metricsLoop(sess, c)
 		}
 	}()
+	if c.Policy.CollectLogs && runtime.GOOS == "linux" {
+		go func() {
+			// Retry within the session (e.g. journalctl restarted); stop
+			// when the controller does not support log collection.
+			for !sess.IsClosed() {
+				err := shipLogs(ctx, sess, c)
+				if err != nil && strings.Contains(err.Error(), "not acknowledged") {
+					c.Logger.Info("log collection paused for this session", "err", err)
+					return
+				}
+				if err != nil && !sess.IsClosed() {
+					c.Logger.Warn("log collection interrupted; retrying in 10 s", "err", err)
+				}
+				select {
+				case <-sess.CloseChan():
+					return
+				case <-time.After(10 * time.Second):
+				}
+			}
+		}()
+	}
 	if time.Until(cert.Leaf.NotAfter) < pki.RenewBefore {
 		go func() {
 			if err := renew(sess, c, cert); err != nil {

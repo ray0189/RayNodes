@@ -93,3 +93,11 @@ textarea.code-editor { min-height: 55vh; font-family: ui-monospace, SFMono-Regul
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { border: 0; border-radius: 0; background: transparent; padding: 6px 12px; }
 .seg button.active { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
+.badge.ok { color: var(--ok); border-color: var(--ok); } .badge.warn { color: var(--warn); border-color: var(--warn); }
+.bad-text { color: var(--bad); }
+.logrow td { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 4px 8px; white-space: pre-wrap; word-break: break-word; }
+.logrow td.meta { white-space: nowrap; color: var(--muted); }
+.prio { display: inline-block; min-width: 54px; font-size: 11px; font-weight: 600; }
+.prio.p0, .prio.p1, .prio.p2, .prio.p3 { color: var(--bad); } .prio.p4 { color: var(--warn); }
+.filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.filters input[type=search] { min-width: 280px; flex: 1; }

@@ -25,6 +25,7 @@ export function LineChart({ title, ts, series, fmt, max, height = 150 }: { title
   const dark = useDark(), pal = dark ? DARK : LIGHT
   const [ref, W] = useWidth<HTMLDivElement>()
   const [hov, setHov] = useState<number | null>(null)
+  if (ts.length && !series.length) return null // nothing measured for this chart
   const shown = series.slice(0, MAX_SERIES)
   const L = 56, R = 8, T = 8, B = 22, w = W - L - R, h = height - T - B
   let top = max ?? 0

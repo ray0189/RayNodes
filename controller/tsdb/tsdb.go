@@ -34,13 +34,17 @@ var unsafeKey = regexp.MustCompile(`[^A-Za-z0-9_*.-]+`)
 
 func key(parts ...string) string {
 	for i := range parts {
-		parts[i] = unsafeKey.ReplaceAllString(parts[i], "_")
+		// '.' separates key segments, so it is never allowed inside one.
+		parts[i] = strings.ReplaceAll(unsafeKey.ReplaceAllString(parts[i], "_"), ".", "_")
 		if len(parts[i]) > 48 {
 			parts[i] = parts[i][:48]
 		}
 	}
 	return strings.Join(parts, ".")
 }
+
+// MaxContainerSeries bounds containers stored per sample (8 series each).
+const MaxContainerSeries = 32
 
 // Flatten converts a sample to series values. Unknown/absent sources are
 // simply missing. The result is capped at MaxSeries keys.
@@ -129,6 +133,26 @@ func Flatten(s *collect.Sample) map[string]float64 {
 		put("tcp.estab", float64(y.TCPEstab))
 		put("tcp.timewait", float64(y.TCPTimeWait))
 		put("oom_kills", float64(y.OOMKills))
+	}
+	// Containers: bounded count and fields, before per-core series.
+	for _, c := range lim(s.Containers, MaxContainerSeries) {
+		name := c.Name
+		if name == "" {
+			name = c.ID
+		}
+		k := key("ctr", name)
+		put(k+".cpu", c.CPU)
+		put(k+".mem", float64(c.Mem))
+		if c.MemLimit > 0 {
+			put(k+".mem_pct", pct(c.Mem, c.MemLimit))
+		}
+		put(k+".throttled", c.ThrottledPct)
+		put(k+".rd_bps", c.ReadBps)
+		put(k+".wr_bps", c.WriteBps)
+		if c.Restarts != nil {
+			put(k+".restarts", float64(*c.Restarts))
+		}
+		put(k+".oom_kills", float64(c.OOMKills))
 	}
 	// Per-core series last, so a node with many cores (or a malicious one)
 	// cannot crowd out the essential series.
@@ -222,10 +246,9 @@ func MatchKeys(avail map[string]bool, patterns []string, n int) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, p := range patterns {
-		if strings.HasSuffix(p, "*") {
-			pre := strings.TrimSuffix(p, "*")
+		if pre, suf, ok := strings.Cut(p, "*"); ok { // "prefix*" or "prefix*suffix"
 			for k := range avail {
-				if strings.HasPrefix(k, pre) && !seen[k] && len(out) < n {
+				if len(k) >= len(pre)+len(suf) && strings.HasPrefix(k, pre) && strings.HasSuffix(k, suf) && !seen[k] && len(out) < n {
 					seen[k] = true
 					out = append(out, k)
 				}

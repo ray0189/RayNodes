@@ -12,9 +12,12 @@ const (
 	CapPackages = "packages"
 	CapNetwork  = "network"
 	CapAdmin    = "admin"
+	// CapLogs covers continuous log collection. It is granted only by the
+	// node policy (collect_logs) and is never invoked by the controller.
+	CapLogs = "logs"
 )
 
-var AllCaps = []string{CapMonitor, CapTerminal, CapDocker, CapFiles, CapPackages, CapNetwork, CapAdmin}
+var AllCaps = []string{CapMonitor, CapTerminal, CapDocker, CapFiles, CapPackages, CapNetwork, CapAdmin, CapLogs}
 
 const StreamOp = "op"
 
@@ -22,6 +25,9 @@ type OpSpec struct {
 	Cap       string
 	Dangerous bool // requires administrator re-authentication
 	Stream    bool // raw byte stream follows the OK response
+	// Internal ops are used by the agent itself against its helper; the
+	// controller can never request them.
+	Internal bool
 }
 
 // Ops is the complete list of operations a node can perform. Anything not
@@ -54,6 +60,9 @@ var Ops = map[string]OpSpec{
 	"files.download":       {Cap: CapFiles, Stream: true},
 	"files.upload":         {Cap: CapFiles, Stream: true},
 	"docker.ps":            {Cap: CapDocker},
+	"docker.meta":          {Cap: CapDocker, Internal: true},
+	"sys.listeners":        {Cap: CapMonitor},
+	"logs.collect":         {Cap: CapLogs, Stream: true, Internal: true},
 	"docker.inspect":       {Cap: CapDocker},
 	"docker.stats":         {Cap: CapDocker},
 	"docker.action":        {Cap: CapDocker},

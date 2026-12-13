@@ -55,7 +55,7 @@ var (
 	tgTokRE  = regexp.MustCompile(`^[0-9]{5,15}:[A-Za-z0-9_-]{30,60}$`)
 	emailRE  = regexp.MustCompile(`^[^@\s<>,;]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$`)
 	hostRE   = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}$`)
-	knownEvt = map[string]bool{"alert.opened": true, "alert.resolved": true, "node.enrolled": true, "node.revoked": true, "update.available": true, "security": true}
+	knownEvt = map[string]bool{"alert.opened": true, "alert.resolved": true, "node.enrolled": true, "node.revoked": true, "update.available": true, "security": true, "container.restarted": true, "container.oom": true}
 )
 
 // TelegramBase is the Telegram Bot API; tests override it.

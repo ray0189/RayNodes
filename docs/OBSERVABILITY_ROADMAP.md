@@ -13,11 +13,11 @@ independently in Go and TypeScript. No source code is copied from them.
 |---|---|---|---|---|---|
 | 1 | Advanced host metrics | **Implemented (v0.4.0)** | Total CPU, memory, swap, root disk, total network, load1, uptime, max temperature | Per-core CPU, CPU modes (iowait/steal), PSI pressure, per-disk I/O, per-interface network, all sensors, GPU, process/fd/TCP counts, OOM-kill events | A |
 | 2 | Adaptive 1-second live sampling | **Implemented (v0.4.0)** | Fixed interval (default 5 s) | Controller-driven 1 s live mode while someone is watching | A |
-| 3 | Docker resource monitoring | Partial | Container list, health, ports, live CPU/memory snapshot, logs, Compose | Stored per-container history, CPU throttling, restart counts and history, OOM kills | B |
+| 3 | Docker resource monitoring | **Implemented (v0.5.0)** | Container list, health, ports, live CPU/memory snapshot, logs, Compose | Stored per-container history, CPU throttling, restart counts and history, OOM kills | B |
 | 4 | Historical graphs, retention, compression, downsampling | **Implemented (v0.4.0)** | One JSON row every 10 s, single retention setting, sparklines for the last hour | Compressed tiers (raw, 1 m, 1 h) with automatic rollups, per-node storage quotas, range-based queries, real graphs | A |
-| 5 | Application discovery and integrations | Missing | Docker container discovery only | Detect common services by listening ports and processes; optional integration modules | B |
+| 5 | Application discovery and integrations | **Discovery implemented (v0.5.0)**; integrations planned for Phase F | Docker container discovery only | Detect common services by listening ports and processes; optional integration modules | B |
 | 6 | Local buffering and backfill | **Implemented (v0.4.0)** | Metrics are lost while a node is disconnected | Bounded on-disk spool on the agent, acknowledged delivery, rate-limited backfill | A |
-| 7 | Centralised logs | Partial | Live journal and container logs, viewed on demand | Collection, retention, search and filtering across devices, secret redaction | B |
+| 7 | Centralised logs | **Implemented for journald (v0.5.0)**; file-based logs planned | Live journal and container logs, viewed on demand | Collection, retention, search and filtering across devices, secret redaction | B |
 | 8 | Anomaly detection | Missing | Static threshold rules | Baselines by time of day and day of week | D |
 | 9 | Capacity forecasting | Missing | n/a | Trend forecasts with uncertainty, refused when there is too little data | D |
 | 10 | Incident correlation and root cause | Missing | Separate alerts | A deterministic correlation engine with evidence and confidence levels | D |
@@ -140,3 +140,51 @@ Measured on Ubuntu 24.04 containers with an 8-core arm64 host:
   - spool restart, torn spool lines and memory caps;
   - abuse limits (clock skew, data older than 72 h, floods, replays, series caps) and per-node quota;
   - end-to-end backfill, live mode, rollups and idempotency.
+
+## Phase B results (v0.5.0)
+
+### What was built
+- **Container metrics** come from cgroup v2 files, so the agent needs no Docker socket.
+  - Each container's CPU (100% = one core), time throttled, memory (working set, the same measure as `docker stats`), memory limit, read/write bytes, process count and OOM kills.
+  - Names, Compose project, health, restart counts and whether the last exit was out-of-memory come from an internal helper op (`docker.meta`). It runs only when the node policy allows Docker.
+  - Limits: at most 64 containers per sample, and 32 containers × 8 series in storage.
+  - Notifications fire for container restarts and OOM kills.
+- **Service discovery** (`sys.listeners`) lists listening TCP and UDP sockets.
+  - Each one is mapped to its process (and container, if any) and tagged: reachable on all interfaces, this machine only, or a specific address.
+  - Common services (about 60) are identified by process name, then by port.
+  - The scan is read-only and collects no payloads.
+- **Centralised logs**:
+  - Opt-in per node with `"collect_logs": true` in the agent policy. Default severity is warning and worse; `log_min_priority` changes it, and the helper enforces that ceiling itself.
+  - The journal acts as the buffer: delivery resumes from the last acknowledged cursor, so an outage loses nothing the journal still holds.
+  - Credentials are masked on the node and again on the controller.
+  - The controller treats nodes as untrusted: it re-redacts, truncates lines, clamps timestamps, limits each node to 300 lines/s with a burst of 5,000, and records how many lines it dropped.
+  - Storage keeps 14 days by default (`log_retention_days`) with a 128 MB per-node cap (`log_quota_mb`). Search uses a trigram full-text index.
+  - Reading collected logs requires the admin capability on that node, the same right as reading the journal on demand.
+  - The controller can never request the internal ops `logs.collect` or `docker.meta`; both the controller and the agent refuse them.
+
+### Measured on real Linux
+- **Docker-in-Docker node** (real cgroups, Alpine, unprivileged agent):
+  - A container limited to 0.5 CPU showed 50% CPU and 50% throttled.
+  - Restart counts matched `docker inspect`.
+  - With 42 containers, the agent used 0.8% of one core and about 20 MB of memory.
+- **Ubuntu node with real journald**:
+  - Error and warning lines were collected; info lines were not.
+  - A password and an AWS key were masked.
+  - Lines written while the agent was stopped were delivered after it restarted, with no duplicates.
+- **Log flood** (30,000 error lines):
+  - The agent used 1.5% of one core, with memory flat at about 20 MB.
+  - A management op still answered in 79–90 ms.
+  - Excess lines were dropped by the rate limit, which recorded how many.
+
+### Bugs found by real-system testing (fixed before release)
+- `journalctl` rejects `--since` together with `--after-cursor`, so resuming after a reconnect failed silently. The test fake now rejects that combination too.
+- Docker recreates a container's cgroup when it restarts, so cgroup OOM counters reset. Docker's own `OOMKilled` flag is now used for the restart alert.
+- The series API's 64-key budget let earlier patterns starve the container charts. Containers now use their own query, and patterns can end in a suffix (`ctr.*.cpu`).
+- A restart count of zero was indistinguishable from "unknown".
+- IPv4 and IPv6 wildcard sockets showed up as duplicate rows.
+- Idle interfaces whose series were all zero cluttered the chart legends.
+
+### Not in this phase
+- Application integrations (UniFi, Proxmox, databases and so on) are planned for Phase F.
+- Logs from files outside the journal are planned for later. Containers using the `journald` log driver are already collected, labelled `container:<name>`.
+- cgroup v1 hosts are not supported for container metrics; they get none.

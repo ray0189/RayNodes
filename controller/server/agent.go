@@ -255,6 +255,8 @@ func (s *Server) handleAgentStream(ac *agentConn, st *yamux.Stream) {
 			return
 		}
 		s.handleMetrics2(ac, st)
+	case protocol.StreamLogs:
+		s.handleLogs(ac, st)
 	case protocol.StreamFwd:
 		st.SetReadDeadline(time.Time{})
 		s.relayForward(ac, st)

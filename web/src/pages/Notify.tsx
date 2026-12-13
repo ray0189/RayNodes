@@ -15,7 +15,7 @@ const TYPES: Record<string, { label: string; help: string }> = {
   email: { label: 'Email (SMTP)', help: 'TLS is required: port 465, or 587 with STARTTLS. Unencrypted servers are refused.' },
 }
 const EVENTS: [string, string][] = [['alert.opened', 'Alerts'], ['alert.resolved', 'Resolved'], ['node.enrolled', 'Device added'],
-  ['node.revoked', 'Device removed'], ['security', 'Security'], ['update.available', 'Updates']]
+  ['node.revoked', 'Device removed'], ['security', 'Security'], ['update.available', 'Updates'], ['container.restarted', 'Container restarts'], ['container.oom', 'Container out of memory']]
 const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(36).padStart(2, '0')).join('').slice(0, 10)
 
 export function NotifyChannels() {

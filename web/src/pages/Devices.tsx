@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, ApiError, op, openStream, type Metrics, type Node, type Overview } from '../api'
 import { MetricsTab } from './Metrics'
+import { ListeningTab } from './Listening'
 import { Bar, Empty, fmtBytes, fmtTime, fmtUptime, Modal, pct, StreamOutput, useAction, useConfirm, useMe, usePoll, useToast } from '../ui'
 
 const Card = ({ label, value, tone, sub }: { label: string; value: number | string; tone?: string; sub?: string }) =>
@@ -176,7 +177,7 @@ function Spark({ data, label, fmt }: { data: number[]; label: string; fmt: (n: n
   return <div className="spark"><div className="l">{label} <b>{fmt(data[data.length - 1])}</b> <span className="muted">max {fmt(Math.max(...data))}</span></div><svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none"><polyline points={pts} /></svg></div>
 }
 
-const TABS = ['Summary', 'Metrics', 'Processes', 'Disks', 'Updates', 'Power'] as const
+const TABS = ['Summary', 'Metrics', 'Processes', 'Listening', 'Disks', 'Updates', 'Power'] as const
 
 function NodeDetail({ node, onClose }: { node: Node; onClose: () => void }) {
   const [tab, setTab] = useState<(typeof TABS)[number]>('Summary')
@@ -185,6 +186,7 @@ function NodeDetail({ node, onClose }: { node: Node; onClose: () => void }) {
     {tab === 'Summary' && <Summary node={node} onRevoked={onClose} />}
     {tab === 'Processes' && <Processes node={node} />}
     {tab === 'Metrics' && <MetricsTab node={node} />}
+    {tab === 'Listening' && <ListeningTab node={node} />}
     {tab === 'Disks' && <Disks node={node} />}
     {tab === 'Updates' && <Updates node={node} />}
     {tab === 'Power' && <Power node={node} />}

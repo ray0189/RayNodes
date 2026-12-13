@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"github.com/raynodes/raynodes/controller/notify"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -53,6 +54,7 @@ type Config struct {
 }
 
 type Server struct {
+	emitHook func(notify.Event) // tests only
 	cfg      Config
 	now      func() time.Time
 	log      *slog.Logger
@@ -135,6 +137,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.RunAlerts(ctx, 30*time.Second)
 	go s.RunUptime(ctx)
 	go s.RunRollups(ctx, time.Minute)
+	go s.RunLogRetention(ctx, 10*time.Minute)
 	go s.RunCollectors(ctx)
 	s.reloadTasks()
 	go func() { <-ctx.Done(); s.stopTasks() }()
@@ -181,6 +184,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/nodes/{id}/series", s.authed("viewer", s.handleSeries))
 	mux.HandleFunc("GET /api/nodes/{id}/series/keys", s.authed("viewer", s.handleSeriesKeys))
 	mux.HandleFunc("GET /api/nodes/{id}/live", s.authed("viewer", s.handleLive))
+	mux.HandleFunc("GET /api/logs", s.authed("viewer", s.handleLogSearch))
+	mux.HandleFunc("GET /api/logs/units", s.authed("viewer", s.handleLogUnits))
 	mux.HandleFunc("GET /api/monitors", s.authed("viewer", s.handleMonitors))
 	mux.HandleFunc("POST /api/monitors", s.authed("admin", s.handleMonitorSave))
 	mux.HandleFunc("POST /api/monitors/test", s.authed("admin", s.handleMonitorTest))

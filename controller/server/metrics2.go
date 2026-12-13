@@ -166,6 +166,11 @@ func (s *Server) ingest(ac *agentConn, b *protocol.MetricsBatch) {
 		ac.lastSeq = b.Seq
 	}
 	if newest != nil && now.Sub(newestTS) < time.Minute {
+		var prevCtr []containerState
+		if ac.sample != nil {
+			prevCtr = ctrStates(ac.sample)
+		}
+		defer s.containerEvents(ac, prevCtr, ctrStates(newest))
 		ac.sample = newest
 		ac.metrics = legacyMetrics(newest, newestTS)
 		store := now.Sub(ac.lastStore) >= 10*time.Second
@@ -194,4 +199,12 @@ func (s *Server) requestLive(ac *agentConn, d time.Duration) {
 	if renew && ctl != nil {
 		go ctl(protocol.MetricsCtl{LiveFor: int(d.Seconds())})
 	}
+}
+
+func ctrStates(s *collect.Sample) []containerState {
+	out := make([]containerState, 0, len(s.Containers))
+	for _, c := range s.Containers {
+		out = append(out, containerState{ID: c.ID, Name: c.Name, Restarts: c.Restarts, OOMKills: c.OOMKills, LastExitOOM: c.LastExitOOM})
+	}
+	return out
 }

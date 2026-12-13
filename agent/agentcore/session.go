@@ -70,7 +70,10 @@ func (ns *nodeSession) handleControllerStream(st net.Conn) {
 	}
 	st.SetReadDeadline(time.Time{})
 	ex := ns.c.executor()
-	if _, err := ex.Check(req.Op); err != nil {
+	if spec, err := ex.Check(req.Op); err != nil || spec.Internal {
+		if err == nil {
+			err = errors.New("operation is internal to the node")
+		}
 		ns.c.Logger.Warn("refused controller request", "op", req.Op, "actor", req.Actor, "err", err)
 		reply(st, nil, err)
 		st.Close()

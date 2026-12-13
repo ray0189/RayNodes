@@ -137,3 +137,30 @@ type MetricsCtl struct {
 	Ack     uint64 `json:"ack,omitempty"`
 	LiveFor int    `json:"live_for,omitempty"` // seconds of 1 s sampling requested (<=120)
 }
+
+// Continuous log collection (agent -> controller), acknowledged per batch.
+const (
+	StreamLogs  = "logs"
+	MaxLogBatch = 500
+	MaxLogLine  = 2048
+	MaxLogFrame = 1 << 20
+)
+
+type LogLine struct {
+	TS       time.Time `json:"ts"`
+	Priority int       `json:"p"`
+	Unit     string    `json:"u,omitempty"`
+	Ident    string    `json:"i,omitempty"`
+	Msg      string    `json:"m"`
+}
+
+type LogBatch struct {
+	Seq      uint64    `json:"seq"`
+	AgentNow time.Time `json:"now"`
+	Lines    []LogLine `json:"lines"`
+	Dropped  int       `json:"dropped,omitempty"` // lines skipped by the agent's rate limit
+}
+
+type LogAck struct {
+	Ack uint64 `json:"ack"`
+}

@@ -188,6 +188,16 @@ func (t *Telemetry) live() bool {
 // Run collects forever: every second while live mode is requested,
 // otherwise at the configured interval.
 func (t *Telemetry) Run(ctx context.Context) {
+	go func() { // container names/restarts: slow Docker must never delay sampling
+		for {
+			t.c.refreshContainerInfo(ctx, t.col)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Minute):
+			}
+		}
+	}()
 	tk := time.NewTicker(time.Second)
 	defer tk.Stop()
 	var last time.Time

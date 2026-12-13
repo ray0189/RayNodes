@@ -129,6 +129,25 @@ var migrations = []string{
 		ts INTEGER NOT NULL,
 		PRIMARY KEY(node_id, tier, ts)
 	) WITHOUT ROWID;`,
+	// Collected logs with a trigram full-text index for substring search.
+	`CREATE TABLE logs(
+		id INTEGER PRIMARY KEY,
+		node_id TEXT NOT NULL,
+		ts INTEGER NOT NULL,
+		prio INTEGER NOT NULL,
+		unit TEXT NOT NULL DEFAULT '',
+		ident TEXT NOT NULL DEFAULT '',
+		msg TEXT NOT NULL
+	);
+	CREATE INDEX logs_node_ts ON logs(node_id, ts);
+	CREATE INDEX logs_ts ON logs(ts);
+	CREATE VIRTUAL TABLE logs_fts USING fts5(msg, content='logs', content_rowid='id', tokenize='trigram');
+	CREATE TRIGGER logs_ai AFTER INSERT ON logs BEGIN
+		INSERT INTO logs_fts(rowid, msg) VALUES (new.id, new.msg);
+	END;
+	CREATE TRIGGER logs_ad AFTER DELETE ON logs BEGIN
+		INSERT INTO logs_fts(logs_fts, rowid, msg) VALUES('delete', old.id, old.msg);
+	END;`,
 }
 
 func Open(path string) (*Store, error) {

@@ -30,6 +30,8 @@ type Collector struct {
 	oomSeen  bool
 	gpuAt    time.Time
 	gpuCache []GPU
+	ctrPrev  map[string][]uint64
+	ctrInfo  map[string]ContainerInfo
 	pageSize uint64
 	hz       float64
 	statfs   func(string) (total, used uint64, inodePct float64, err error)
@@ -37,7 +39,7 @@ type Collector struct {
 
 func New(root string) *Collector {
 	return &Collector{Root: root, cpuPrev: map[string][]uint64{}, diskPrev: map[string][]uint64{}, netPrev: map[string][]uint64{},
-		sysPrev: map[string]uint64{}, procPrev: map[int]uint64{}, pageSize: uint64(os.Getpagesize()), hz: 100, statfs: realStatfs}
+		sysPrev: map[string]uint64{}, procPrev: map[int]uint64{}, ctrPrev: map[string][]uint64{}, pageSize: uint64(os.Getpagesize()), hz: 100, statfs: realStatfs}
 }
 
 func (c *Collector) p(parts ...string) string {
@@ -103,6 +105,7 @@ func (c *Collector) Collect(ctx context.Context) Sample {
 	s.Sensors = c.sensors()
 	s.GPUs = c.gpus(ctx, now)
 	s.Top = c.topProcs(dt)
+	s.Containers = c.containers(dt)
 	if s.Sys != nil {
 		c.extraSys(s.Sys)
 	}

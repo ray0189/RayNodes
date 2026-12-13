@@ -59,6 +59,9 @@ func (s *Server) emit(e notify.Event) {
 	if e.Severity == "" {
 		e.Severity = "info"
 	}
+	if s.emitHook != nil {
+		s.emitHook(e)
+	}
 	cs, err := s.channels()
 	if err != nil {
 		s.log.Warn("notifications unavailable", "err", err)

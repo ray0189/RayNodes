@@ -30,7 +30,9 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 | | |
 |---|---|
 | **One-command adoption** | Devices → Add Device gives a single-use, 10-minute install command, like adopting a UniFi device |
-| **Monitoring** | Per-core CPU, memory and pressure (PSI), per-disk I/O, per-interface network, every temperature sensor, GPUs and top processes. 1-second live mode while you watch; history kept for up to a year in compressed rollups; no data lost during outages (agents spool and backfill) |
+| **Monitoring** | Per-core CPU, memory and pressure (PSI), per-disk I/O, per-interface network, every temperature sensor, GPUs and top processes. 1-second live mode while you watch; history kept for up to a year in compressed rollups; no data lost during outages (agents spool and backfill). Per-container CPU, throttling, memory, I/O, restarts and OOM kills, with alerts |
+| **Logs** | Opt-in central journal collection with full-text search, secrets masked on the device and again on the controller, no loss across disconnects |
+| **Discovery** | See every listening service per device, which process and container owns it, and whether it is reachable from other machines |
 | **Drive health** | S.M.A.R.T. status, temperature, wear and error counters for SATA and NVMe drives |
 | **Remote terminal** | Full PTY in the browser, multiple tabs, runs as a user you choose per server |
 | **Files** | Browse, edit, upload and download inside folders the server allows |
@@ -60,6 +62,11 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 <td><img src="docs/screenshots/metrics-live.png" alt="Live metrics"><p align="center"><b>1-second live mode</b></p></td>
 </tr>
 <tr>
+<td><img src="docs/screenshots/logs.png" alt="Logs"><p align="center"><b>Central log search</b></p></td>
+<td><img src="docs/screenshots/containers.png" alt="Containers"><p align="center"><b>Container history</b></p></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/listening.png" alt="Listening services"><p align="center"><b>Service discovery</b></p></td>
 <td><img src="docs/screenshots/add-device.png" alt="Add device"><p align="center"><b>One-command device adoption</b></p></td>
 <td><img src="docs/screenshots/alerts.png" alt="Alerts"><p align="center"><b>Alerts & notification channels</b></p></td>
 </tr>

@@ -1,6 +1,7 @@
 package tsdb
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -42,5 +43,38 @@ func TestMatchKeys(t *testing.T) {
 	got := MatchKeys(av, []string{"cpu.core.*", "mem.pct", "nope"}, 2)
 	if len(got) != 2 {
 		t.Fatal(got)
+	}
+}
+
+func TestFlattenContainersBounded(t *testing.T) {
+	s := collect.Sample{CPU: &collect.CPU{Total: 1, Cores: make([]float64, 128)}}
+	for i := 0; i < 200; i++ {
+		s.Containers = append(s.Containers, collect.Container{ID: fmt.Sprintf("%012d", i), Name: fmt.Sprintf("app/../%d", i), CPU: 5})
+	}
+	m := Flatten(&s)
+	n := 0
+	for k := range m {
+		if strings.HasPrefix(k, "ctr.") {
+			n++
+			if strings.Contains(k, "/") || strings.Contains(k, "..") {
+				t.Fatalf("unsanitised key %q", k)
+			}
+		}
+	}
+	if n > MaxContainerSeries*8 || len(m) > MaxSeries || m["cpu"] != 1 {
+		t.Fatalf("container series %d, total %d", n, len(m))
+	}
+}
+
+func TestMatchKeysSuffix(t *testing.T) {
+	avail := map[string]bool{"ctr.web.cpu": true, "ctr.web.mem": true, "ctr.db.cpu": true, "cpu": true, "ctr.cpu": true}
+	got := MatchKeys(avail, []string{"ctr.*.cpu"}, 10)
+	if len(got) != 2 {
+		t.Fatalf("%v", got)
+	}
+	for _, k := range got {
+		if !strings.HasSuffix(k, ".cpu") || k == "ctr.cpu" {
+			t.Fatalf("%v", got)
+		}
 	}
 }

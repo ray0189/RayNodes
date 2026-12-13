@@ -58,6 +58,9 @@ func (s *Server) can(u *store.User, nodeID, cap string) bool {
 // nodeOp sends an operation to a node over its encrypted session. For stream
 // ops the open stream is returned; the caller must close it.
 func (s *Server) nodeOp(ctx context.Context, nodeID, actor, op string, args any, timeout time.Duration) (net.Conn, json.RawMessage, error) {
+	if protocol.Ops[op].Internal {
+		return nil, nil, errors.New("operation is internal to the node")
+	}
 	ac := s.hub.get(nodeID)
 	if ac == nil {
 		return nil, nil, ErrOffline
@@ -153,7 +156,7 @@ func (s *Server) handleOp(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	}
 	nodeID := r.PathValue("id")
 	spec, ok := protocol.Ops[req.Op]
-	if !ok || spec.Stream || internalOps[req.Op] {
+	if !ok || spec.Stream || spec.Internal || internalOps[req.Op] {
 		writeErr(w, 400, "unknown or non-RPC operation")
 		return
 	}

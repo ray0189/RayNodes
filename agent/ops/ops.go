@@ -31,6 +31,10 @@ type Policy struct {
 	FileRoots     []string `json:"file_roots,omitempty"`
 	NetworkAllow  []string `json:"network_allow,omitempty"`
 	DockerSocket  string   `json:"docker_socket,omitempty"`
+	// CollectLogs streams journal entries at or above LogMinPriority to the
+	// controller. Off unless set on the node.
+	CollectLogs    bool `json:"collect_logs,omitempty"`
+	LogMinPriority *int `json:"log_min_priority,omitempty"` // 0 emerg … 7 debug; default 4 (warning)
 }
 
 func (p Policy) Allows(cap string) bool {
@@ -49,6 +53,8 @@ func (p Policy) Allows(cap string) bool {
 		return p.AllowNetwork
 	case protocol.CapAdmin:
 		return p.AllowAdmin
+	case protocol.CapLogs:
+		return p.CollectLogs
 	}
 	return false
 }
