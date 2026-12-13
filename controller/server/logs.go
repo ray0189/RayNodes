@@ -242,12 +242,11 @@ func (s *Server) containerEvents(ac *agentConn, prev, cur []containerState) {
 		default:
 			continue
 		}
-		ev.NodeID = ac.nodeID
-		if n, err := s.Store.GetNode(ac.nodeID); err == nil {
-			ev.Hostname = n.Hostname
+		if n, err := s.Store.GetNode(ac.nodeID); err == nil && n != nil {
 			ev.Title += " on " + n.Hostname
 		}
-		go s.emit(ev)
+		go s.raise(signal{Key: ev.Kind + ":" + ac.nodeID + ":" + name, Open: true, Point: true, Title: ev.Title, Message: ev.Message,
+			Severity: ev.Severity, Nodes: []string{ac.nodeID}})
 	}
 }
 

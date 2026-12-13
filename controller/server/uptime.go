@@ -15,7 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/raynodes/raynodes/controller/notify"
 	"github.com/raynodes/raynodes/controller/store"
 	"github.com/raynodes/raynodes/probe"
 	"github.com/raynodes/raynodes/redact"
@@ -41,6 +40,11 @@ func (s *Server) validMonitor(m *store.Monitor) error {
 	if m.Name == "" || len(m.Name) > 80 || len(m.PublicName) > 80 {
 		return errors.New("name required (max 80 chars)")
 	}
+	if d := m.Config.DependsOn; d != "" {
+		if n, err := s.Store.GetNode(d); err != nil || n == nil {
+			return errors.New("unknown device in depends on")
+		}
+	}
 	if m.SLO != 0 && (m.SLO < 50 || m.SLO >= 100) {
 		return errors.New("SLO must be between 50 and 99.999 %")
 	}
@@ -57,7 +61,7 @@ func (s *Server) validMonitor(m *store.Monitor) error {
 		if m.IntervalSec < 60 || m.IntervalSec > 31*86400 || m.Config.GraceSec < 0 || m.Config.GraceSec > 86400 {
 			return errors.New("expected every 1 min to 31 days, grace up to 24 h")
 		}
-		m.Config = store.MonitorConfig{Cron: m.Config.Cron, GraceSec: m.Config.GraceSec}
+		m.Config = store.MonitorConfig{Cron: m.Config.Cron, GraceSec: m.Config.GraceSec, DependsOn: m.Config.DependsOn}
 		return nil
 	}
 	sp := specOf(*m)
@@ -67,7 +71,7 @@ func (s *Server) validMonitor(m *store.Monitor) error {
 	// keep normalised values
 	m.TimeoutSec = sp.TimeoutSec
 	m.Config = store.MonitorConfig{JSONPath: sp.JSONPath, JSONExpect: sp.JSONExpect, DNSType: sp.DNSType, DNSServer: sp.DNSServer,
-		DNSExpect: sp.DNSExpect, Count: sp.Count, MaxLossPct: sp.MaxLossPct, DBKind: sp.DBKind}
+		DNSExpect: sp.DNSExpect, Count: sp.Count, MaxLossPct: sp.MaxLossPct, DBKind: sp.DBKind, DependsOn: m.Config.DependsOn}
 	if m.IntervalSec == 0 {
 		m.IntervalSec = 60
 	}
@@ -233,18 +237,24 @@ func (s *Server) transition(m store.Monitor, src string, st *monState, res store
 		where = " (from " + s.hostname(src) + ")"
 	}
 	if st.up != nil && *st.up != nowUp {
+		sig := monSignal(m, src)
 		if nowUp {
-			go s.emit(notify.Event{Kind: "alert.resolved", Title: m.Name + " is back up" + where, Message: strings.TrimSpace(m.Target + " " + res.Detail)})
+			sig.Title, sig.Message = m.Name+" is back up"+where, strings.TrimSpace(m.Target+" "+res.Detail)
 		} else {
-			go s.emit(notify.Event{Kind: "alert.opened", Title: m.Name + " is down" + where, Message: strings.TrimSpace(m.Target + ": " + res.Detail), Severity: "critical"})
+			sig.Open, sig.Severity = true, "critical"
+			sig.Title, sig.Message = m.Name+" is down"+where, strings.TrimSpace(m.Target+": "+res.Detail)
 		}
+		go s.raise(sig)
 		s.audit("system", "monitor."+map[bool]string{true: "up", false: "down"}[nowUp], m.Name+where, "success", res.Detail, "")
 	}
 	st.up = &nowUp
 	if res.CertDays != nil {
 		if *res.CertDays <= 14 && !st.certWarn {
 			st.certWarn = true
-			go s.emit(notify.Event{Kind: "alert.opened", Title: fmt.Sprintf("TLS certificate for %s expires in %d days", m.Name, *res.CertDays), Message: m.Target, Severity: "warning"})
+			sig := monSignal(m, "")
+			sig.Key, sig.Open, sig.NoIncid = fmt.Sprintf("cert:%d", m.ID), true, true
+			sig.Title, sig.Message = fmt.Sprintf("TLS certificate for %s expires in %d days", m.Name, *res.CertDays), m.Target
+			go s.raise(sig)
 		} else if *res.CertDays > 14 {
 			st.certWarn = false
 		}
@@ -306,8 +316,11 @@ func (s *Server) checkBurn(m store.Monitor, st *monState) {
 	}
 	if *v.Burn1h >= fastBurn && !st.burnWarn {
 		st.burnWarn = true
-		go s.emit(notify.Event{Kind: "alert.opened", Severity: "warning", Title: "Error budget burning fast: " + m.Name,
-			Message: fmt.Sprintf("Failures in the last hour are %.0f× the rate the %.3g%% SLO allows; at this rate the 30-day budget is gone in about %.0f hours.", *v.Burn1h, m.SLO, 720 / *v.Burn1h)})
+		sig := monSignal(m, "")
+		sig.Key, sig.Open, sig.NoIncid = fmt.Sprintf("burn:%d", m.ID), true, true
+		sig.Title = "Error budget burning fast: " + m.Name
+		sig.Message = fmt.Sprintf("Failures in the last hour are %.0f× the rate the %.3g%% SLO allows; at this rate the 30-day budget is gone in about %.0f hours.", *v.Burn1h, m.SLO, 720 / *v.Burn1h)
+		go s.raise(sig)
 	} else if *v.Burn1h < fastBurn/2 {
 		st.burnWarn = false
 	}
@@ -387,7 +400,9 @@ func (s *Server) evalHeartbeat(m store.Monitor, st *monState, mu *sync.Mutex, no
 	_ = s.Store.AddMonitorResult(m.ID, store.MonitorResult{TS: now.Unix(), Detail: missedDetail})
 	if last == nil || last.Up { // only notify on the up -> down edge
 		msg := "No heartbeat received; one was expected by " + since.UTC().Format("2006-01-02 15:04 MST") + "."
-		go s.emit(notify.Event{Kind: "alert.opened", Title: m.Name + " missed its heartbeat", Message: msg, Severity: "critical"})
+		sig := monSignal(m, "")
+		sig.Open, sig.Severity, sig.Title, sig.Message = true, "critical", m.Name+" missed its heartbeat", msg
+		go s.raise(sig)
 		s.audit("system", "monitor.down", m.Name, "success", "missed heartbeat", "")
 	}
 }
@@ -672,13 +687,27 @@ func (s *Server) runPushEvents(ctx context.Context) {
 				wasUp = res[len(res)-2].Up
 			}
 			if wasUp != e.res.Up {
+				sig := monSignal(e.m, "")
 				if e.res.Up {
-					go s.emit(notify.Event{Kind: "alert.resolved", Title: e.m.Name + " is back up", Message: e.res.Detail})
+					sig.Title, sig.Message = e.m.Name+" is back up", e.res.Detail
 				} else {
-					go s.emit(notify.Event{Kind: "alert.opened", Title: e.m.Name + " reported a failure", Message: e.res.Detail, Severity: "critical"})
+					sig.Open, sig.Severity, sig.Title, sig.Message = true, "critical", e.m.Name+" reported a failure", e.res.Detail
 				}
+				go s.raise(sig)
 				s.audit("system", "monitor."+map[bool]string{true: "up", false: "down"}[e.res.Up], e.m.Name, "success", e.res.Detail, "")
 			}
 		}
 	}
+}
+
+// monSignal is the base signal for a monitor seen from one location.
+func monSignal(m store.Monitor, src string) signal {
+	sig := signal{Key: fmt.Sprintf("mon:%d:%s", m.ID, src), Monitor: m.ID}
+	if src != "" {
+		sig.Nodes = append(sig.Nodes, src)
+	}
+	if d := m.Config.DependsOn; d != "" && d != src {
+		sig.Nodes = append(sig.Nodes, d)
+	}
+	return sig
 }

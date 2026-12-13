@@ -20,6 +20,10 @@ type MonitorConfig struct {
 	// push (heartbeat) monitors: expected every IntervalSec, or on Cron
 	GraceSec int    `json:"grace_sec,omitempty"`
 	Cron     string `json:"cron,omitempty"`
+	// DependsOn names a device this check relies on (for example the host
+	// that serves it). While that device is offline the monitor's
+	// notifications are held back and incidents link the two.
+	DependsOn string `json:"depends_on,omitempty"`
 }
 
 type Monitor struct {

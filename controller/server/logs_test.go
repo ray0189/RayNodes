@@ -96,6 +96,7 @@ func TestLogRetentionAndQuota(t *testing.T) {
 func TestContainerEvents(t *testing.T) {
 	s := newTestServer(t)
 	got := make(chan notify.Event, 4)
+	s.alertGroupWait = 0
 	s.emitHook = func(e notify.Event) { got <- e }
 	n := func(v int) *int { return &v }
 	ac := &agentConn{nodeID: "n_x"}

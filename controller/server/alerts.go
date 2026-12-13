@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
-	"github.com/raynodes/raynodes/controller/notify"
 	"github.com/raynodes/raynodes/controller/store"
 )
 
@@ -22,8 +22,22 @@ func (s *Server) RunAlerts(ctx context.Context, every time.Duration) {
 	pending := map[alertKey]time.Time{}
 	open := map[alertKey]int64{}
 	if as, err := s.Store.Alerts(true, 10000); err == nil {
+		rules := map[int64]store.AlertRule{}
+		if rs, err := s.Store.AlertRules(); err == nil {
+			for _, r := range rs {
+				rules[r.ID] = r
+			}
+		}
 		for _, a := range as {
 			open[alertKey{a.RuleID, a.NodeID}] = a.ID
+			if a.Suppressed != "" { // still owed a notification once the reason lapses
+				r := rules[a.RuleID]
+				s.flow.mu.Lock()
+				s.flow.held[ruleKey(a.RuleID, a.NodeID)] = heldSignal{signal{Key: ruleKey(a.RuleID, a.NodeID), Open: true,
+					Title: r.Name + " on " + s.hostname(a.NodeID), Message: a.Message, Severity: a.Severity,
+					Nodes: []string{a.NodeID}, AlertID: a.ID, At: time.Unix(a.OpenedAt, 0)}, a.Suppressed}
+				s.flow.mu.Unlock()
+			}
 		}
 	}
 	t := time.NewTicker(every)
@@ -38,6 +52,8 @@ func (s *Server) RunAlerts(ctx context.Context, every time.Duration) {
 	}
 }
 
+func ruleKey(rule int64, node string) string { return "rule:" + strconv.FormatInt(rule, 10) + ":" + node }
+
 func (s *Server) evalAlerts(pending map[alertKey]time.Time, open map[alertKey]int64) {
 	rules, err := s.Store.AlertRules()
 	if err != nil {
@@ -49,7 +65,14 @@ func (s *Server) evalAlerts(pending map[alertKey]time.Time, open map[alertKey]in
 	}
 	now := s.now()
 	live := map[alertKey]bool{}
+	byID := map[int64]store.AlertRule{}
+	for _, r := range rules { // one history read per device serves every rule
+		if r.Enabled && r.Metric != "" {
+			s.series.wantMetric(r.Metric)
+		}
+	}
 	for _, r := range rules {
+		byID[r.ID] = r
 		if !r.Enabled {
 			continue
 		}
@@ -61,7 +84,7 @@ func (s *Server) evalAlerts(pending map[alertKey]time.Time, open map[alertKey]in
 			live[k] = true
 			firing, value, known := s.condition(r, n)
 			if !known {
-				continue // no data (e.g. metric rule on an offline node)
+				continue // no data (e.g. metric rule on an offline node, or too little history)
 			}
 			if firing {
 				if pending[k].IsZero() {
@@ -69,10 +92,20 @@ func (s *Server) evalAlerts(pending map[alertKey]time.Time, open map[alertKey]in
 				}
 				if _, isOpen := open[k]; !isOpen && now.Sub(pending[k]) >= time.Duration(r.DurationSec)*time.Second {
 					msg := fmt.Sprintf("%s on %s (%s)", r.Name, n.Hostname, value)
-					if id, err := s.Store.OpenAlert(r.ID, n.ID, msg, now); err == nil {
+					sig := signal{Key: ruleKey(r.ID, n.ID), Open: true, Title: r.Name + " on " + n.Hostname, Message: value,
+						Severity: alertSeverity(r), Nodes: []string{n.ID}, At: now}
+					if r.Kind == "offline" {
+						sig.Cause = "offline"
+						if n.LastSeen != nil && n.LastSeen.Before(now) && now.Sub(*n.LastSeen) < 24*time.Hour {
+							sig.Since = *n.LastSeen // when it actually went quiet
+						}
+					}
+					reason := s.suppression(sig)
+					if id, err := s.Store.OpenAlert(r.ID, n.ID, msg, sig.Severity, reason, now); err == nil {
 						open[k] = id
+						sig.AlertID = id
 						s.audit("system", "alert.open", n.ID, "success", msg, "")
-						go s.notify("alert.opened", r, n, msg)
+						s.raise(sig)
 					}
 				}
 			} else {
@@ -80,7 +113,8 @@ func (s *Server) evalAlerts(pending map[alertKey]time.Time, open map[alertKey]in
 				if id, isOpen := open[k]; isOpen {
 					s.Store.ResolveAlert(id, now)
 					delete(open, k)
-					go s.notify("alert.resolved", r, n, r.Name+" resolved on "+n.Hostname)
+					s.raise(signal{Key: ruleKey(r.ID, n.ID), Title: "Resolved: " + r.Name + " on " + n.Hostname,
+						Message: r.Name + " resolved on " + n.Hostname, Nodes: []string{n.ID}, AlertID: id, At: now})
 				}
 			}
 		}
@@ -89,8 +123,13 @@ func (s *Server) evalAlerts(pending map[alertKey]time.Time, open map[alertKey]in
 		if !live[k] {
 			s.Store.ResolveAlert(id, now)
 			delete(open, k)
+			s.raise(signal{Key: ruleKey(k.rule, k.node), Title: "Resolved: alert on " + s.hostname(k.node),
+				Message: "The rule was removed or disabled, or the device was removed.", Nodes: []string{k.node}, AlertID: id, At: now})
 		}
 	}
+	s.escalate(byID, now)
+	s.releaseHeld()
+	s.reconcileIncidents()
 }
 
 func (s *Server) condition(r store.AlertRule, n *store.Node) (bool, string, bool) {
@@ -100,6 +139,12 @@ func (s *Server) condition(r store.AlertRule, n *store.Node) (bool, string, bool
 	}
 	if ac == nil {
 		return false, "", false
+	}
+	switch r.Kind {
+	case "anomaly":
+		return s.anomaly(n.ID, r.Metric, r.Threshold)
+	case "forecast":
+		return s.forecast(n.ID, r.Metric, r.Threshold)
 	}
 	ac.mu.Lock()
 	m := ac.metrics
@@ -134,15 +179,6 @@ func (s *Server) condition(r store.AlertRule, n *store.Node) (bool, string, bool
 		unit = "°C"
 	}
 	return v >= r.Threshold, fmt.Sprintf("%.0f%s ≥ %.0f%s", v, unit, r.Threshold, unit), true
-}
-
-func (s *Server) notify(event string, r store.AlertRule, n *store.Node, msg string) {
-	sev := alertSeverity(r)
-	title := r.Name + " on " + n.Hostname
-	if event == "alert.resolved" {
-		sev, title = "info", "Resolved: "+title
-	}
-	s.emit(notify.Event{Kind: event, Title: title, Message: msg, NodeID: n.ID, Hostname: n.Hostname, Severity: sev})
 }
 
 func (s *Server) handleAlerts(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
@@ -186,14 +222,8 @@ func (s *Server) handleSaveAlertRule(w http.ResponseWriter, r *http.Request, rc 
 		writeJSON(w, 200, map[string]bool{"ok": true})
 		return
 	}
-	switch req.Kind {
-	case "offline", "cpu", "mem", "disk", "swap", "temp":
-	default:
-		writeErr(w, 400, "invalid kind")
-		return
-	}
-	if req.Name == "" || req.DurationSec < 0 || req.DurationSec > 86400 {
-		writeErr(w, 400, "invalid rule")
+	if msg := validRule(&req.AlertRule); msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	if req.NodeID == "" {
@@ -213,4 +243,42 @@ func validWebhook(u string) bool {
 	}
 	p, err := url.Parse(u)
 	return err == nil && p.Scheme == "https" && p.Host != ""
+}
+
+// validRule checks and normalises a rule; it returns a message on error.
+func validRule(r *store.AlertRule) string {
+	r.Name = strings.TrimSpace(r.Name)
+	if r.Name == "" || len(r.Name) > 100 {
+		return "a name is required (up to 100 characters)"
+	}
+	if r.DurationSec < 0 || r.DurationSec > 86400 {
+		return "duration must be between 0 and 86400 seconds"
+	}
+	if r.EscalateSec != 0 && (r.EscalateSec < 300 || r.EscalateSec > 7*86400) {
+		return "escalation must be off or between 5 minutes and 7 days"
+	}
+	switch r.Kind {
+	case "offline", "cpu", "mem", "disk", "swap", "temp":
+		r.Metric = ""
+	case "anomaly":
+		if !metricKeyRE.MatchString(r.Metric) {
+			return "anomaly rules need a metric name such as cpu, load1 or mem.pct"
+		}
+		if r.Threshold == 0 {
+			r.Threshold = 4
+		}
+		if r.Threshold < minAnomalyK || r.Threshold > maxAnomalyK {
+			return "anomaly sensitivity must be between 3 and 10"
+		}
+	case "forecast":
+		if !metricKeyRE.MatchString(r.Metric) || !strings.HasSuffix(r.Metric, ".pct") {
+			return "forecast rules need a percentage metric such as fs._.pct or mem.pct"
+		}
+		if r.Threshold < 1 || r.Threshold > maxForecastDay {
+			return "forecast horizon must be between 1 and 90 days"
+		}
+	default:
+		return "invalid kind"
+	}
+	return ""
 }

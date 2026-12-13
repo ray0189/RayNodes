@@ -56,6 +56,11 @@ type Config struct {
 type Server struct {
 	emitHook   func(notify.Event) // tests only
 	pushEvents chan pushEvent
+	flow       *alertFlow
+	corr       *correlator
+	series     *seriesCache
+	// alertGroupWait batches notifications arriving close together; 0 sends at once.
+	alertGroupWait time.Duration
 	cfg        Config
 	now        func() time.Time
 	log        *slog.Logger
@@ -113,6 +118,8 @@ func New(cfg Config) (*Server, error) {
 	n := cfg.Now
 	s := &Server{
 		pushEvents: make(chan pushEvent, 256),
+		flow:       newAlertFlow(), corr: newCorrelator(), series: newSeriesCache(),
+		alertGroupWait: defaultGroupWait,
 		cfg:        cfg, now: n, log: cfg.Logger, Store: st, CA: ca,
 		certs:          pki.NewServerCertSource(ca),
 		pairing:        pairing.NewManager(n),
@@ -162,6 +169,8 @@ func (s *Server) RunMaintenance(ctx context.Context) {
 		_ = s.Store.PruneSessions(now)
 		_ = s.Store.PurgeEnrolTokens(now)
 		_ = s.Store.PurgeMonitorResults(now.Add(-7 * 24 * time.Hour)) // daily rollups keep 400 days
+		_ = s.Store.PurgeMaintenance(now.Add(-30 * 24 * time.Hour))
+		_ = s.Store.PurgeIncidents(now.Add(-400 * 24 * time.Hour))
 		select {
 		case <-ctx.Done():
 			return
@@ -248,6 +257,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/alerts", s.authed("viewer", s.handleAlerts))
 	mux.HandleFunc("GET /api/alert-rules", s.authed("viewer", s.handleAlertRules))
 	mux.HandleFunc("POST /api/alert-rules", s.authed("admin", s.handleSaveAlertRule))
+	mux.HandleFunc("POST /api/alerts/{id}/ack", s.authed("operator", s.handleAlertAck))
+	mux.HandleFunc("GET /api/incidents", s.authed("viewer", s.handleIncidents))
+	mux.HandleFunc("GET /api/forecasts", s.authed("viewer", s.handleForecasts))
+	mux.HandleFunc("GET /api/maintenance", s.authed("viewer", s.handleMaintenance))
+	mux.HandleFunc("POST /api/maintenance", s.authed("admin", s.handleMaintenanceSave))
 
 	mux.HandleFunc("GET /api/tasks", s.authed("admin", s.handleTasks))
 	mux.HandleFunc("POST /api/tasks", s.authed("admin", s.handleSaveTask))

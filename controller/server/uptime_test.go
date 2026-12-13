@@ -80,6 +80,7 @@ func TestPushHeartbeatEndToEnd(t *testing.T) {
 	s := newTestServer(t)
 	var mu sync.Mutex
 	var evs []notify.Event
+	s.alertGroupWait = 0
 	s.emitHook = func(e notify.Event) { mu.Lock(); evs = append(evs, e); mu.Unlock() }
 	ctx := t.Context()
 	go s.runPushEvents(ctx)

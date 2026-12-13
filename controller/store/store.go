@@ -177,6 +177,45 @@ var migrations = []string{
 		enabled INTEGER NOT NULL DEFAULT 1,
 		created_at INTEGER NOT NULL
 	);`,
+	// 9: anomaly/forecast rules, escalation, acknowledgement, suppression,
+	// maintenance windows and incidents
+	`CREATE TABLE alert_rules_v9(
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		kind TEXT NOT NULL CHECK(kind IN ('offline','cpu','mem','disk','swap','temp','anomaly','forecast')),
+		threshold REAL NOT NULL,
+		duration_sec INTEGER NOT NULL,
+		node_id TEXT NOT NULL DEFAULT '*',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		metric TEXT NOT NULL DEFAULT '',
+		escalate_sec INTEGER NOT NULL DEFAULT 0);
+	INSERT INTO alert_rules_v9(id,name,kind,threshold,duration_sec,node_id,enabled)
+		SELECT id,name,kind,threshold,duration_sec,node_id,enabled FROM alert_rules;
+	DROP TABLE alert_rules;
+	ALTER TABLE alert_rules_v9 RENAME TO alert_rules;
+	ALTER TABLE alerts ADD COLUMN severity TEXT NOT NULL DEFAULT 'warning';
+	ALTER TABLE alerts ADD COLUMN suppressed TEXT NOT NULL DEFAULT '';
+	ALTER TABLE alerts ADD COLUMN acked_by TEXT NOT NULL DEFAULT '';
+	ALTER TABLE alerts ADD COLUMN acked_at INTEGER;
+	ALTER TABLE alerts ADD COLUMN escalated_at INTEGER;
+	CREATE TABLE maintenance(
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		scope TEXT NOT NULL,
+		starts_at INTEGER NOT NULL,
+		ends_at INTEGER NOT NULL,
+		created_by TEXT NOT NULL,
+		created_at INTEGER NOT NULL);
+	CREATE INDEX maintenance_end ON maintenance(ends_at);
+	CREATE TABLE incidents(
+		id INTEGER PRIMARY KEY,
+		opened_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		resolved_at INTEGER,
+		title TEXT NOT NULL,
+		data TEXT NOT NULL);
+	CREATE INDEX incidents_open ON incidents(resolved_at);
+	CREATE INDEX incidents_opened ON incidents(opened_at);`,
 }
 
 func Open(path string) (*Store, error) {

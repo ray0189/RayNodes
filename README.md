@@ -67,6 +67,7 @@ Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to jug
 
 ![Uptime checks from several locations](docs/screenshots/uptime.png)
 ![Public status page](docs/screenshots/status-page.png)
+![Incidents with ranked starting points](docs/screenshots/incidents.png)
 <td><img src="docs/screenshots/containers.png" alt="Containers"><p align="center"><b>Container history</b></p></td>
 </tr>
 <tr>

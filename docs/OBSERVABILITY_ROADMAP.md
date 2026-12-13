@@ -18,15 +18,15 @@ independently in Go and TypeScript. No source code is copied from them.
 | 5 | Application discovery and integrations | **Discovery implemented (v0.5.0)**; integrations planned for Phase F | Docker container discovery only | Detect common services by listening ports and processes; optional integration modules | B |
 | 6 | Local buffering and backfill | **Implemented (v0.4.0)** | Metrics are lost while a node is disconnected | Bounded on-disk spool on the agent, acknowledged delivery, rate-limited backfill | A |
 | 7 | Centralised logs | **Implemented for journald (v0.5.0)**; file-based logs planned | Live journal and container logs, viewed on demand | Collection, retention, search and filtering across devices, secret redaction | B |
-| 8 | Anomaly detection | Missing | Static threshold rules | Baselines by time of day and day of week | D |
-| 9 | Capacity forecasting | Missing | n/a | Trend forecasts with uncertainty, refused when there is too little data | D |
-| 10 | Incident correlation and root cause | Missing | Separate alerts | A deterministic correlation engine with evidence and confidence levels | D |
+| 8 | Anomaly detection | **Done (v0.7.0)**: seasonal baselines (hour-of-week, hour-of-day fallback), silent without enough history | Static threshold rules | Baselines by time of day and day of week | D |
+| 9 | Capacity forecasting | **Done (v0.7.0)**: Theil–Sen trend with a 90% range; refused with under 3 days of data or no clear growth | n/a | Trend forecasts with uncertainty, refused when there is too little data | D |
+| 10 | Incident correlation and root cause | **Done (v0.7.0)**: deterministic incidents linked by shared device or timing, ranked starting points with confidence, never causal claims | Separate alerts | A deterministic correlation engine with evidence and confidence levels | D |
 | 11 | Network monitoring (SNMPv3, loss, jitter, paths) | Done in C except SNMPv3 (deferred) | Per-node controller round-trip latency | ICMP/TCP loss and jitter, traceroute paths, SNMPv3 limited to authorised ranges | C |
 | 12 | Multi-node synthetic monitoring | Done in C | Checks run from the controller only | Run probes from chosen nodes; compare results by location | C |
 | 13 | DNS, ICMP, WebSocket, JSON, push, cron and database monitors | Done in C | HTTP(S), keyword and TCP checks | DNS, ICMP, WebSocket, JSON-path, push/heartbeat, cron schedules, database ping | C |
 | 14 | Status pages and SLOs | Done in C | n/a | Opt-in public status page (no internal details shown), SLOs with error budgets | C |
 | 15 | Backup and job heartbeats | Done in C | Scheduled-task history | Healthchecks-style ping URLs with grace periods | C |
-| 16 | Alert grouping, deduplication, inhibition, escalation, maintenance | Partial | One open alert per rule and node; resolve notifications | Grouping, inhibition (a node is offline, so its other alerts are suppressed), escalation, maintenance windows | D |
+| 16 | Alert grouping, deduplication, inhibition, escalation, maintenance | **Done (v0.7.0)**: maintenance windows, dependency inhibition, 20 s grouping, acknowledgement and escalation | One open alert per rule and node; resolve notifications | Grouping, inhibition (a node is offline, so its other alerts are suppressed), escalation, maintenance windows | D |
 | 17 | Prometheus / OpenTelemetry | Missing | n/a | Authenticated `/metrics` export; optional OTLP ingest | E |
 | 18 | eBPF APM and dependency discovery | Missing | n/a | Opt-in privileged collector; connection-level service map | E |
 | 19 | Security monitoring, vulnerabilities, FIM | Partial | Audit log, package security-update counts, notifications on security changes | File integrity monitoring, SSH login monitoring, CVE matching against installed packages | E |
@@ -219,3 +219,25 @@ Measured on Ubuntu 24.04 containers with an 8-core arm64 host:
 
 - **SNMPv3** is not implemented. It needs a vetted SNMP library and credential storage, and it is planned for a later phase. Nothing in the UI claims SNMP support.
 - Custom domains and incident write-ups on status pages.
+
+## Phase D results (v0.7.0)
+
+Built:
+- **Alert flow.** Every alert-like signal goes through one path. Maintenance windows (everything, one device, or one monitor; at most 7 days) and dependency inhibition (a monitor marked "depends on" a device that is offline) withhold notifications but still record the alert. If it is still open when the reason lapses, the notification is sent then. Notifications within 20 s are grouped into one message.
+- **Acknowledge and escalate.** Operators acknowledge alerts on devices they can see. Rules may escalate an unacknowledged alert to critical once, after 5 minutes to 7 days.
+- **Anomaly rules.** The last 15 minutes against the median and robust spread of the same hour on the same weekday over 4 weeks (same hour on recent days until 3 weeks exist), with per-metric floors. No history, no claim.
+- **Forecast rules and Capacity panel.** Theil–Sen slope over up to 14 days of hourly data, ignoring history before a sharp drop, with Sen's 90% interval. The range assumes independent errors and is described as understating real uncertainty.
+- **Incidents.** Deterministic grouping by shared device or start time within 2 minutes; relapses within 10 minutes reopen. Starting points come from fixed rules (a device that went offline before signals that involve it; the earliest signal) with high, medium or low confidence and the reasons. Every incident carries the note that this is not proven cause. Viewers only see incidents whose devices they may monitor.
+
+Checked:
+- Unit tests for baselines, forecasts, correlation, maintenance, inhibition, grouping, escalation, validation, and the schema 8→9 upgrade.
+- API test with an operator limited to one device: cannot see, acknowledge or view incidents for others; cannot create maintenance.
+- Real Linux demo (isolated network, non-root): an upgraded v0.6.0 database, two devices taken down 20 s apart while one was in maintenance. The muted alert was recorded and not sent; incidents resolved after recovery, including across a controller restart.
+- Load: 100 devices × 29 days of hourly history with two anomaly rules and one forecast rule. First evaluation each hour 2.3 s, then 51 ms, 4 MB heap.
+- 12 hard kills (`kill -9`) of the controller during activity on a Linux filesystem: `PRAGMA integrity_check` ok.
+
+Bugs found by the demo and fixed: monitor validation dropped `depends_on`; offline time showed the check time instead of last seen; a flapping device was listed twice.
+
+Storage note: keep the controller data directory on a local Linux filesystem (a Docker volume or local bind mount). The demo database was corrupted once when it sat on a macOS Docker Desktop bind mount, which SQLite's WAL mode does not support.
+
+Not in this phase: notification escalation to a different channel or person (escalation re-sends to the same channels as critical); learned or multi-metric anomaly models.

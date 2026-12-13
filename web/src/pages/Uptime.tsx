@@ -1,9 +1,9 @@
 import { Fragment, useState } from 'react'
-import { api } from '../api'
+import { api, type Node } from '../api'
 import { Empty, fmtTime, Modal, NodeSelectMulti, useAction, useMe, usePoll } from '../ui'
 
 type R = { ts: number; up: boolean; ms: number; detail: string; cert_days?: number; source?: string; loss?: number; jitter?: number }
-type Cfg = { json_path?: string; json_expect?: string; dns_type?: string; dns_server?: string; dns_expect?: string; count?: number; max_loss_pct?: number; db_kind?: string; grace_sec?: number; cron?: string }
+type Cfg = { json_path?: string; json_expect?: string; dns_type?: string; dns_server?: string; dns_expect?: string; count?: number; max_loss_pct?: number; db_kind?: string; grace_sec?: number; cron?: string; depends_on?: string }
 type Loc = { source: string; hostname: string; last: R | null; uptime_24h: number | null; avg_ms: number }
 type SLO = { target: number; uptime_30d: number | null; budget_left_pct: number | null; burn_1h: number | null; checks_30d: number }
 type M = { id: number; name: string; kind: string; target: string; interval_sec: number; timeout_sec: number; expect_status: number; keyword: string; enabled: boolean
@@ -117,6 +117,8 @@ export function UptimePage() {
           <label>Also check from these devices <NodeSelectMulti cap="probe" value={edit.sources} onChange={v => set({ sources: v.slice(0, 8) })} />
             <span className="muted small">A device runs checks only to addresses in its own <code>probe_allow</code> list (/etc/raynodes/agent.json). The controller never checks loopback, link-local or cloud-metadata addresses.</span></label>
         </>}
+        <label>Depends on device <DependsOn value={edit.config.depends_on ?? ''} onChange={v => setC({ depends_on: v || undefined })} />
+          <span className="muted small">While that device is offline, this monitor's notifications are held back and its incidents are linked to the device.</span></label>
         <div className="row"><label>SLO target % (0 = none) <input type="number" step="0.1" value={edit.slo} onChange={e => set({ slo: +e.target.value })} /></label>
           <label>Name on status pages <input value={edit.public_name} placeholder={edit.name} onChange={e => set({ public_name: e.target.value })} /></label></div>
         {test && test.map(t => <div key={t.source ?? ''} className={t.up ? 'ok' : 'err'}>● {t.source ? `device ${t.source.slice(0, 8)}` : 'controller'}: {t.up ? 'Up' : 'Down'}: {t.detail} ({t.ms} ms){t.cert_days != null && ` · certificate valid ${t.cert_days} more days`}</div>)}
@@ -154,4 +156,9 @@ function StatusPages({ monitors, admin }: { monitors: M[]; admin: boolean }) {
       </div>
     </Modal>}
   </>
+}
+
+function DependsOn({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [nodes] = usePoll<Node[]>('/api/nodes', 0)
+  return <select value={value} onChange={e => onChange(e.target.value)}><option value="">None</option>{(nodes ?? []).map(n => <option key={n.id} value={n.id}>{n.hostname}</option>)}</select>
 }
