@@ -170,6 +170,13 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	ac := &agentConn{nodeID: nodeID, sess: sess, since: s.now(), cipher: "TLS 1.3 " + tls.CipherSuiteName(cs.CipherSuite) + " · mTLS Ed25519"}
 	s.hub.register(ac)
 	defer s.hub.unregister(ac)
+	// Close the revocation race: RevokeNode commits before hub.disconnect, so
+	// a revocation that landed between the handshake check and register()
+	// is caught here, and one after register() is caught by disconnect.
+	if err := s.verifyNodeCert(cs.PeerCertificates[0]); err != nil {
+		s.log.Info("node rejected after handshake", "node", nodeID, "err", err)
+		return
+	}
 	_ = s.Store.UpdateNodeSeen(nodeID, s.now(), "", "", "", "")
 	s.log.Info("node connected", "node", nodeID)
 	go func() { time.Sleep(time.Second); s.pushForwards(nodeID) }()
