@@ -1,29 +1,109 @@
+<div align="center">
+
 # RayNodes
 
-Self-hosted, security-first management for Linux servers. One controller, a lightweight agent on each server, and UniFi-style adoption with a pairing code. Nodes connect **outbound** over WSS:443, so you need no inbound ports, VPNs or SSH setup. Agent traffic is end-to-end encrypted *inside* the WebSocket, so Cloudflare Tunnel cannot read it.
+**Secure, self-hosted management for your Linux servers.**
 
-## Status
-**Phase 1 is complete and tested:** cryptographic identities, the controller CA, the pinned trust bootstrap, secure pairing, end-to-end mTLS transport with multiplexing, heartbeats and automatic reconnection, revocation, certificate renewal, the dashboard (overview, devices, live and historical metrics, add/revoke device, audit log), the installer, signed releases and CI.
+One dashboard for every VPS, NAS and Raspberry Pi you own: monitoring, terminal, files, services, Docker, updates and private networking.<br>
+Pair a server with a code, like UniFi. No open ports, no VPN, no SSH keys to juggle.
 
-Remote administration (Phases 2–5) has not been started yet. That is deliberate: it waits until the foundation has been reviewed.
+![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TLS 1.3](https://img.shields.io/badge/transport-TLS%201.3%20mTLS-2ea44f)
+![Platforms](https://img.shields.io/badge/linux-amd64%20%7C%20arm64-lightgrey?logo=linux&logoColor=white)
 
-## Layout
+<img src="docs/screenshots/overview.png" alt="RayNodes overview dashboard" width="900">
+
+</div>
+
+## Why RayNodes
+
+- **Nothing to expose.** Agents dial *out* over port 443 and work fine behind NAT and Cloudflare Tunnel.
+- **End-to-end encrypted.** Agent traffic runs mutual TLS 1.3 *inside* the WebSocket. Your proxy or CDN only ever relays ciphertext.
+- **Every server decides for itself.** Each node has a local, root-owned policy. The controller cannot enable a capability the server owner did not allow, even for admins.
+- **Least privilege.** The agent runs as an unprivileged user; a tiny root helper on a local socket does privileged work and re-checks the policy.
+- **Signed everything.** Installers and updates are verified against an Ed25519 release key, with automatic rollback.
+- **Light.** About 12 MB of RAM for the agent and about 60 MB for the controller. Single static binaries.
+
+## Features
+
+| | |
+|---|---|
+| **Monitoring** | Live and historical CPU, memory, swap, disk, network, temperatures, latency, pending updates |
+| **Remote terminal** | Full PTY in the browser, multiple tabs, runs as a user you choose per server |
+| **Files** | Browse, edit, upload and download inside folders the server allows |
+| **Services & logs** | systemd start/stop/restart/enable, live journal, processes |
+| **Docker** | Containers, stats, logs, Compose stacks, images, volumes, networks |
+| **Updates & power** | apt updates, reboot/shutdown, one-click signed agent upgrades |
+| **Automation** | Run a command on many servers at once; cron-scheduled tasks with history |
+| **Private networking** | Forward a port from one node to a service on another, encrypted node-to-node |
+| **Alerts** | Offline, CPU, memory, disk, swap, temperature rules with Slack/Discord webhooks |
+| **Access control** | Users, roles, per-server permissions, passkeys, TOTP + recovery codes, full audit log |
+
+## Screenshots
+
+<table>
+<tr>
+<td><img src="docs/screenshots/device.png" alt="Device detail"><p align="center"><b>Device detail</b></p></td>
+<td><img src="docs/screenshots/terminal.png" alt="Browser terminal"><p align="center"><b>Browser terminal</b></p></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/files.png" alt="File manager"><p align="center"><b>File manager</b></p></td>
+<td><img src="docs/screenshots/networking.png" alt="Private networking"><p align="center"><b>Private node-to-node forwards</b></p></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/automation.png" alt="Automation"><p align="center"><b>Bulk commands & scheduled tasks</b></p></td>
+<td><img src="docs/screenshots/security.png" alt="Security"><p align="center"><b>Users, 2FA, passkeys & audit log</b></p></td>
+</tr>
+</table>
+
+## Quick start
+
+Run the installer on the machine that will host the dashboard, then on each server you want to manage:
+
+```bash
+curl -fsSLO https://github.com/ray0189/RayNodes/releases/latest/download/install.sh
+sudo bash install.sh
+```
+
+Choose **Host** on the first machine and **Node** on the others. Each node prints a pairing code like `RAY-7KQ2-M9XD`; enter it under **Devices → Add Device** and compare the fingerprint. Full guide: [docs/INSTALL.md](docs/INSTALL.md).
+
+## How it works
+
+```
+ Browser ──HTTPS──▶ Cloudflare ──▶ Controller (Docker)            ◀── dashboard hostname
+                                        ▲
+                     WSS :443 ──────────┘  inner TLS 1.3 mTLS     ◀── agent hostname
+                         │
+      ┌──────────────────┼──────────────────┐
+   Agent (raynodes)   Agent              Agent        unprivileged service
+      │ unix socket
+   Helper (root)  ── enforces /etc/raynodes/agent.json
+```
+
+Read more in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md).
+
+## Building from source
+
+```bash
+cd web && npm ci && npm run build && cd ..
+go build ./controller/cmd/raynodes-controller ./agent/cmd/raynodes-agent
+go test -race ./...
+```
+
+## Repository layout
+
 ```
 install.sh          universal installer (Host / Node / Update / Uninstall)
-controller/         controller server, store, auth, pairing
-agent/              node agent
+controller/         controller server, storage, auth, pairing, alerts, scheduler
+agent/              node agent, privileged helper and operations
 protocol/           wire messages, framing, inner TLS, WebSocket adapter
-security/           identities and CA
+security/           identities and certificate authority
 web/                React + TypeScript dashboard (embedded in the controller)
-deployment/         systemd unit, runtime Dockerfile, release key script
-tests/integration/  end-to-end tests (real controller + agent)
-docs/               architecture, threat model, install guide
+deployment/         systemd units, runtime Dockerfile, release key script
+tests/integration/  end-to-end tests with a real controller and agents
 ```
 
-See [docs/INSTALL.md](docs/INSTALL.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md) and [SECURITY.md](SECURITY.md).
+## Security
 
-## Tests
-```bash
-go test -race ./...
-go test -fuzz=FuzzReadJSON -fuzztime=60s ./protocol/frame
-```
+Please report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
