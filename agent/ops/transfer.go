@@ -49,35 +49,6 @@ func init() {
 	streams["files.write_range"] = filesWriteRange
 }
 
-// openWithin opens a path inside the file roots. On Linux the parent
-// directory is opened first and its descriptor's real path (from
-// /proc/self/fd) checked against the roots; the file is then opened relative
-// to that descriptor without following symbolic links. A directory swapped
-// for a symbolic link after the path was checked therefore can't redirect a
-// read, or create a file, outside the roots.
-func (e *Executor) openWithin(p string, flag int, perm os.FileMode) (*os.File, error) {
-	real, err := e.resolve(p)
-	if err != nil {
-		return nil, err
-	}
-	if beforeOpen != nil {
-		beforeOpen(real)
-	}
-	return e.openChecked(real, flag, perm)
-}
-
-func (e *Executor) inRoots(p string) bool {
-	for _, r := range e.roots() {
-		if within(p, r) {
-			return true
-		}
-	}
-	return false
-}
-
-// beforeOpen lets tests swap a path between the check and the open.
-var beforeOpen func(string)
-
 func partPath(final, id string) string {
 	return filepath.Join(filepath.Dir(final), partPrefix+filepath.Base(final)+partInfix+id)
 }
@@ -192,12 +163,7 @@ func filesWriteRange(ctx context.Context, e *Executor, raw json.RawMessage) (any
 	if a.Offset < 0 || a.Length <= 0 || a.Length > MaxRange || a.Offset+a.Length > maxTransfer || len(a.SHA256) != 64 {
 		return nil, nil, errors.New("invalid range")
 	}
-	final, err := e.resolve(a.Path)
-	if err != nil {
-		return nil, nil, err
-	}
-	part := partPath(final, a.ID)
-	f, err := e.openWithin(part, os.O_WRONLY|os.O_CREATE, 0o600)
+	f, err := e.openWithin(partPath(a.Path, a.ID), os.O_WRONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -247,11 +213,12 @@ func filesPart(ctx context.Context, e *Executor, raw json.RawMessage) (any, erro
 	if err := a.checkID(); err != nil {
 		return nil, err
 	}
-	final, err := e.resolve(a.Path)
+	r, err := e.at(partPath(a.Path, a.ID), false)
 	if err != nil {
 		return nil, err
 	}
-	fi, err := os.Lstat(partPath(final, a.ID))
+	defer r.Close()
+	fi, err := r.Lstat(r.rel)
 	if errors.Is(err, fs.ErrNotExist) {
 		return map[string]int64{"size": 0}, nil
 	}
@@ -269,12 +236,14 @@ func filesCommit(ctx context.Context, e *Executor, raw json.RawMessage) (any, er
 	if err := a.checkID(); err != nil {
 		return nil, err
 	}
-	final, err := e.resolve(a.Path)
+	r, err := e.at(a.Path, true)
 	if err != nil {
 		return nil, err
 	}
-	part := partPath(final, a.ID)
-	f, err := e.openWithin(part, os.O_RDONLY, 0)
+	defer r.Close()
+	final := r.real
+	part := partPath(r.rel, a.ID)
+	f, err := r.OpenFile(part, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -289,10 +258,10 @@ func filesCommit(ctx context.Context, e *Executor, raw json.RawMessage) (any, er
 	// SHA256 may be empty for browser uploads, whose ranges were each
 	// checked on arrival; the size is always checked.
 	if fi.Size() != a.Size || (a.SHA256 != "" && got != a.SHA256) {
-		os.Remove(part)
+		r.Remove(part)
 		return nil, errors.New("verification failed: the received file does not match the source; the partial file was discarded")
 	}
-	if dfi, err := os.Lstat(final); err == nil {
+	if dfi, err := r.Lstat(r.rel); err == nil {
 		if !a.Overwrite {
 			return nil, errors.New("destination exists")
 		}
@@ -301,12 +270,12 @@ func filesCommit(ctx context.Context, e *Executor, raw json.RawMessage) (any, er
 		}
 	}
 	if a.Mode != 0 {
-		os.Chmod(part, os.FileMode(a.Mode)&0o777) // never setuid/setgid/sticky
+		r.Chmod(part, os.FileMode(a.Mode)&0o777) // never setuid/setgid/sticky
 	}
-	if err := os.Rename(part, final); err != nil {
+	if err := r.Rename(part, r.rel); err != nil {
 		return nil, err
 	}
-	if d, err := os.Open(filepath.Dir(final)); err == nil {
+	if d, err := r.Open(filepath.Dir(r.rel)); err == nil {
 		d.Sync()
 		d.Close()
 	}
@@ -321,11 +290,12 @@ func filesAbort(ctx context.Context, e *Executor, raw json.RawMessage) (any, err
 	if err := a.checkID(); err != nil {
 		return nil, err
 	}
-	final, err := e.resolve(a.Path)
+	r, err := e.at(partPath(a.Path, a.ID), false)
 	if err != nil {
 		return nil, err
 	}
-	err = os.Remove(partPath(final, a.ID))
+	defer r.Close()
+	err = r.Remove(r.rel)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}

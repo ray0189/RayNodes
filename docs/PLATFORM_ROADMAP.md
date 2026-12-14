@@ -91,10 +91,7 @@ How a transfer works:
 - Browser uploads go in 8 MiB chunks, are checked by the controller and by the device, and resume after a page reload. Downloads support HTTP `Range`.
 - A copied file gets the source's permission bits but never setuid, setgid or sticky.
 
-Opening files on Linux:
-- The parent directory is opened without following symbolic links, and its descriptor's real path is checked against the file roots.
-- The file is then opened relative to that descriptor (`openat`, `O_NOFOLLOW`).
-- A test swaps a directory for a symbolic link between the path check and the open. With the first approach, which checked the path only after opening, that test showed a partial file being created outside the roots. That approach was replaced and the test now passes on Linux.
+Confinement: every file operation (list, read, edit, upload, download, mkdir, rename, delete, and all transfer steps) runs through Go's `os.Root`, opened at the policy file root that contains the target. Each path step is resolved relative to an open directory, and any step that leaves it, symbolic links included, is refused (`openat` on Linux). My first, hand-written version checked the path only after opening. A test that swaps a directory for a symbolic link between the check and the open showed it creating a partial file outside the roots, so it was replaced. That test now covers every operation and passes on macOS and Linux.
 
 Tests run on Linux (Ubuntu 24.04), unprivileged:
 - Chunked writes, refusal of gaps, overlaps and corrupt ranges, verification at commit, resume points, the symlink race, and boundary checks.
@@ -102,6 +99,6 @@ Tests run on Linux (Ubuntu 24.04), unprivileged:
 - A resumable upload interrupted after its first chunk continued, and a ranged download returned correct bytes, with `416` for a range past the end of the file.
 
 Known limits:
-- The older single-shot `files.write`/`files.upload` paths still use path resolution without the descriptor check. Moving them onto `openWithin` is next.
+- Renaming between two different file roots is refused; copy instead.
 - Folder copy, sync, archives, previews, diff, duplicate finding and storage analysis are not built yet.
-- Resuming a device-to-device copy after an interruption is covered by the shared resume path (tested through uploads), not by a test that interrupts a copy job.
+- Interruption test: the destination device disconnected mid-copy of 40 MiB. The job retried after it reconnected and reported "resumed after 24.0 MiB". The result was byte-identical, with no partial file left behind.

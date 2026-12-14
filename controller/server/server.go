@@ -42,15 +42,18 @@ type Config struct {
 	DataDir string
 	// LegacyMetricsOnly refuses the metrics2 stream (tests: emulate an old controller).
 	LegacyMetricsOnly bool
-	PublicOrigin      string // e.g. https://management.example.com (required for state-changing requests)
-	AgentURL          string // public URL agents dial, e.g. https://nodes.example.com (optional; else settings)
-	MetricsRetention  time.Duration
-	Argon             auth.Params
-	SecureCookies     bool
-	TrustedProxies    []netip.Prefix
-	WebFS             fs.FS
-	Now               func() time.Time
-	Logger            *slog.Logger
+	// JobRetryBase is the first retry delay of failed jobs (default 15 s;
+	// doubles with each attempt).
+	JobRetryBase     time.Duration
+	PublicOrigin     string // e.g. https://management.example.com (required for state-changing requests)
+	AgentURL         string // public URL agents dial, e.g. https://nodes.example.com (optional; else settings)
+	MetricsRetention time.Duration
+	Argon            auth.Params
+	SecureCookies    bool
+	TrustedProxies   []netip.Prefix
+	WebFS            fs.FS
+	Now              func() time.Time
+	Logger           *slog.Logger
 }
 
 type Server struct {

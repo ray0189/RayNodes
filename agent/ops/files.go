@@ -121,12 +121,19 @@ func filesList(ctx context.Context, e *Executor, raw json.RawMessage) (any, erro
 	if a.Path == "" {
 		return map[string]any{"path": "", "roots": e.roots(), "entries": []entry{}}, nil
 	}
-	p, err := e.resolve(a.Path)
+	r, err := e.at(a.Path, true)
 	if err != nil {
 		return nil, err
 	}
-	des, err := os.ReadDir(p)
+	defer r.Close()
+	p := r.real
+	d, err := r.Open(r.rel)
 	if err != nil {
+		return nil, err
+	}
+	des, err := d.ReadDir(10001)
+	d.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 	out := make([]entry, 0, len(des))
@@ -148,15 +155,12 @@ func filesRead(ctx context.Context, e *Executor, raw json.RawMessage) (any, erro
 	if err := decodeArgs(raw, &a); err != nil {
 		return nil, err
 	}
-	p, err := e.resolve(a.Path)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.Open(p)
+	f, err := e.openWithin(a.Path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	p := f.Name()
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
@@ -223,12 +227,13 @@ func filesWrite(ctx context.Context, e *Executor, raw json.RawMessage) (any, err
 	if err := decodeArgs(raw, &a); err != nil {
 		return nil, err
 	}
-	p, err := e.resolve(a.Path)
+	r, err := e.at(a.Path, true)
 	if err != nil {
 		return nil, err
 	}
-	n, err := writeAtomic(p, strings.NewReader(a.Content), maxEdit)
-	return map[string]any{"path": p, "bytes": n}, err
+	defer r.Close()
+	n, err := writeAtomicIn(r, strings.NewReader(a.Content), maxEdit)
+	return map[string]any{"path": r.real, "bytes": n}, err
 }
 
 func filesMkdir(ctx context.Context, e *Executor, raw json.RawMessage) (any, error) {
@@ -236,11 +241,12 @@ func filesMkdir(ctx context.Context, e *Executor, raw json.RawMessage) (any, err
 	if err := decodeArgs(raw, &a); err != nil {
 		return nil, err
 	}
-	p, err := e.resolve(a.Path)
+	r, err := e.at(a.Path, false)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{"path": p}, os.Mkdir(p, 0o755)
+	defer r.Close()
+	return map[string]string{"path": r.real}, r.Mkdir(r.rel, 0o755)
 }
 
 func filesRename(ctx context.Context, e *Executor, raw json.RawMessage) (any, error) {
@@ -249,21 +255,26 @@ func filesRename(ctx context.Context, e *Executor, raw json.RawMessage) (any, er
 		return nil, err
 	}
 	// Do not follow a final symlink on the source: rename the link itself.
-	from := filepath.Clean(a.From)
-	if _, err := e.resolve(filepath.Dir(from)); err != nil {
-		return nil, err
-	}
-	to, err := e.resolve(a.To)
+	from, err := e.at(a.From, false)
 	if err != nil {
 		return nil, err
 	}
-	if e.isRoot(from) {
+	defer from.Close()
+	to, err := e.at(a.To, false)
+	if err != nil {
+		return nil, err
+	}
+	defer to.Close()
+	if from.rel == "." || e.isRoot(from.real) {
 		return nil, errors.New("refusing to rename a file root")
 	}
-	if _, err := os.Lstat(to); err == nil {
+	if from.top != to.top {
+		return nil, errors.New("moving between file roots is not supported; copy instead")
+	}
+	if _, err := from.Lstat(to.rel); err == nil {
 		return nil, errors.New("destination exists")
 	}
-	return map[string]string{"path": to}, os.Rename(from, to)
+	return map[string]string{"path": to.real}, from.Rename(from.rel, to.rel)
 }
 
 func filesDelete(ctx context.Context, e *Executor, raw json.RawMessage) (any, error) {
@@ -274,17 +285,18 @@ func filesDelete(ctx context.Context, e *Executor, raw json.RawMessage) (any, er
 	if err := decodeArgs(raw, &a); err != nil {
 		return nil, err
 	}
-	p := filepath.Clean(a.Path)
-	if _, err := e.resolve(filepath.Dir(p)); err != nil || !filepath.IsAbs(p) {
-		return nil, errOutside
+	r, err := e.at(a.Path, false)
+	if err != nil {
+		return nil, err
 	}
-	if e.isRoot(p) {
+	defer r.Close()
+	if r.rel == "." || e.isRoot(r.real) {
 		return nil, errors.New("refusing to delete a file root")
 	}
 	if a.Recursive {
-		return map[string]bool{"ok": true}, os.RemoveAll(p)
+		return map[string]bool{"ok": true}, r.RemoveAll(r.rel)
 	}
-	return map[string]bool{"ok": true}, os.Remove(p)
+	return map[string]bool{"ok": true}, r.Remove(r.rel)
 }
 
 func filesDownload(ctx context.Context, e *Executor, raw json.RawMessage) (any, func(net.Conn) error, error) {
@@ -292,14 +304,11 @@ func filesDownload(ctx context.Context, e *Executor, raw json.RawMessage) (any, 
 	if err := decodeArgs(raw, &a); err != nil {
 		return nil, nil, err
 	}
-	p, err := e.resolve(a.Path)
+	f, err := e.openWithin(a.Path, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, nil, err
 	}
-	f, err := os.Open(p)
-	if err != nil {
-		return nil, nil, err
-	}
+	p := f.Name()
 	fi, err := f.Stat()
 	if err != nil || !fi.Mode().IsRegular() {
 		f.Close()
@@ -322,14 +331,16 @@ func filesUpload(ctx context.Context, e *Executor, raw json.RawMessage) (any, fu
 	if err := decodeArgs(raw, &a); err != nil {
 		return nil, nil, err
 	}
-	p, err := e.resolve(a.Path)
+	r, err := e.at(a.Path, true)
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := os.Lstat(p); err == nil && !a.Overwrite {
+	if _, err := r.Lstat(r.rel); err == nil && !a.Overwrite {
+		r.Close()
 		return nil, nil, errors.New("file exists")
 	}
 	return nil, func(conn net.Conn) error {
+		defer r.Close()
 		var hdr [8]byte
 		if _, err := io.ReadFull(conn, hdr[:]); err != nil {
 			return err
@@ -338,7 +349,7 @@ func filesUpload(ctx context.Context, e *Executor, raw json.RawMessage) (any, fu
 		if size < 0 || size > maxUpload {
 			return frame.WriteJSON(conn, protocol.OpResponse{Error: "upload too large"})
 		}
-		n, err := writeAtomic(p, io.LimitReader(conn, size), size)
+		n, err := writeAtomicIn(r, io.LimitReader(conn, size), size)
 		if err == nil && n != size {
 			err = fmt.Errorf("short upload: %d of %d bytes", n, size)
 		}

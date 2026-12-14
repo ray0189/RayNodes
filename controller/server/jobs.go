@@ -159,7 +159,11 @@ func (s *Server) runJob(parent context.Context, j store.Job) {
 		refused = refused || strings.Contains(err.Error(), r)
 	}
 	if !errors.As(err, &p) && !refused && j.Attempts < j.MaxAttempts {
-		backoff := time.Duration(1<<min(j.Attempts, 6)) * 15 * time.Second
+		base := s.cfg.JobRetryBase
+		if base <= 0 {
+			base = 15 * time.Second
+		}
+		backoff := time.Duration(1<<min(j.Attempts, 6)) * base
 		s.Store.FinishJob(j.ID, "", fmt.Sprintf("attempt %d failed (%s); retrying in %s", j.Attempts, msg, backoff), "", time.Now().Add(backoff).Unix())
 		return
 	}

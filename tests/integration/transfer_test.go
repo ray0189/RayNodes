@@ -15,7 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/raynodes/raynodes/agent/agentcore"
 	"github.com/raynodes/raynodes/agent/ops"
+	"github.com/raynodes/raynodes/controller/server"
 )
 
 func (e *env) raw(method, path string, body []byte, hdr map[string]string) (int, []byte) {
@@ -154,4 +156,57 @@ func TestCrossDeviceCopyAndResumableUpload(t *testing.T) {
 	}
 	// Viewers can't copy.
 	e.call("POST", "/api/users", map[string]any{"username": "viewer1", "password": "viewer-password-1", "role": "viewer", "password_confirm": adminPW, "confirm_password": adminPW}, nil)
+}
+
+// The destination device drops off mid-copy; after it comes back the job
+// retries and continues from the bytes already on its disk.
+func TestCopyResumesAfterDeviceDisconnect(t *testing.T) {
+	e := newEnvCfg(t, func(c *server.Config) { c.JobRetryBase = 500 * time.Millisecond })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go e.srv.RunJobs(ctx)
+	r1, _ := filepath.EvalSymlinks(t.TempDir())
+	r2, _ := filepath.EvalSymlinks(t.TempDir())
+	a, _ := e.node(ctx, "src", ops.Policy{AllowFiles: true, FileRoots: []string{r1}})
+	dctx, dcancel := context.WithCancel(ctx)
+	b, bcfg := e.node(dctx, "dst", ops.Policy{AllowFiles: true, FileRoots: []string{r2}})
+	data := make([]byte, 40<<20)
+	rand.Read(data)
+	os.WriteFile(filepath.Join(r1, "big.bin"), data, 0o600)
+
+	var jobs []struct{ ID int64 }
+	// 8 MiB/s: five ranges take about five seconds.
+	e.call("POST", "/api/files/copy", map[string]any{"src_node": a, "dst_node": b, "limit_kib": 8192,
+		"items": []map[string]string{{"src": filepath.Join(r1, "big.bin"), "dst": filepath.Join(r2, "big.bin")}}}, &jobs)
+	type job struct {
+		ID                    int64
+		State, Result, Detail string
+		Progress              float64
+		Attempts              int
+	}
+	get := func() (j job) {
+		var all []job
+		e.call("GET", "/api/jobs", nil, &all)
+		for _, x := range all {
+			if x.ID == jobs[0].ID {
+				j = x
+			}
+		}
+		return
+	}
+	waitFor(t, 30*time.Second, "copy under way", func() bool { p := get().Progress; return p >= 0.35 && p < 0.9 })
+	dcancel()
+	waitFor(t, 30*time.Second, "failed attempt", func() bool { return get().Attempts >= 2 || strings.Contains(get().Detail, "retrying") })
+	go agentcore.Run(ctx, bcfg)
+	e.waitOnline(b, true)
+	var j job
+	waitFor(t, 60*time.Second, "copy finished", func() bool { j = get(); return j.State == "succeeded" || j.State == "failed" })
+	got, _ := os.ReadFile(filepath.Join(r2, "big.bin"))
+	if j.State != "succeeded" || !bytes.Equal(got, data) || !strings.Contains(j.Result, "resumed after") {
+		t.Fatalf("%+v (%d bytes)", j, len(got))
+	}
+	t.Log(j.Result)
+	if ents, _ := os.ReadDir(r2); len(ents) != 1 {
+		t.Fatalf("leftover partial files: %v", ents)
+	}
 }
