@@ -12,12 +12,12 @@ missing.
 |---|--------|--------|-------------|-----------------|
 | 1 | Advanced monitoring | **Done** (extend) | 5 s metrics with 3 retention tiers, PSI, SMART, GPU, containers, logs with search, alerts with maintenance, inhibition, grouping and escalation, anomaly and forecast rules, incident correlation, Prometheus export, service map, dashboards | eBPF collectors (opt-in), OTLP ingest |
 | 2 | Docker and Compose | **Done** (extend) | containers, images, volumes, networks, stacks, compose read/write, logs, stats, OOM/restart events | image update checks, per-stack resource limits UI, registry credentials |
-| 3 | App catalogue | **Missing** | compose write op to build on | signed, versioned template index; deploy form; per-app monitoring and backup templates; updates; optional Cloudflare publishing (the tunnel integration exists) |
+| 3 | App catalogue | **Partial** (v0.8.0) | curated templates compiled into the signed controller (nginx, PostgreSQL, Redis, Gitea), images pinned to versions, typed and validated parameters in a 0600 .env, localhost by default, no-new-privileges; deploy as a job with re-authentication | more templates, per-app monitoring and backup templates, app updates, Cloudflare publishing from the catalogue |
 | 4 | Cross-node file manager | **Partial** (v0.8.0) | dual pane over any two devices, drag-and-drop copy between devices, name search, SHA-256 checksums, resumable uploads and downloads, edit/rename/delete/mkdir within policy file roots | sync, archives, permissions/ownership edit, previews with highlighting, diff, duplicates, storage analysis, versions |
 | 5 | Resumable transfer engine | **Partial** (v0.8.0) | 8 MiB ranges each checked with SHA-256, whole-file SHA-256 before the file is moved into place, resume from bytes on disk, progress, cancel, retries, average rate limit, as jobs | direct node-to-node (all data is relayed through the controller), content-addressed deduplication, folders (copies are per file) |
 | 6 | Backup and DR | **Partial** (v0.8.0) | restic plans per device: schedules, retention, verification and prune, snapshot browsing, restores (including onto another device), append-only targets; controller backup/restore | restic/kopia/rclone driver, per-node repository credentials, append-only/immutable targets, schedules, retention, verify, restore, browse, replication; controller backup and restore without re-enrolling |
-| 7 | Storage, RAID, ZFS, LVM | **Partial** | disk.info, SMART, filesystem metrics | mdadm/ZFS/LVM status (read-only first), scrubs, then approved changes |
-| 8 | systemd | **Partial** | list, start/stop/restart, journal | dependency graph, crash history, unit backups, scheduled maintenance, restart policies |
+| 7 | Storage, RAID, ZFS, LVM | **Partial** (v0.8.0) | disk.info, SMART, filesystem metrics; mdadm, ZFS pool and LVM status every 5 minutes with alerts on degraded, rebuilding, failed or nearly full thin pools | scrubs, then approved changes |
+| 8 | systemd | **Partial** (v0.8.0) | list, start/stop/restart, journal; unit details (restarts, exit status, memory, CPU, dependencies; never Environment=), 7-day failure and auto-restart history | dependency graph view, unit backups, restart-policy editing |
 | 9 | Databases | **Partial** | handshake checks, metrics integrations | per-engine status pages, slow-query views, dump/restore through backups |
 | 10 | Networking | **Partial** | interfaces, listeners, connections, forwards (authorised, destination-restricted), probes and traceroute from nodes | private overlay (WireGuard), firewall views |
 | 11 | Virtualisation | **Missing** | none | libvirt/Proxmox (read-only first), then lifecycle actions |
@@ -26,7 +26,7 @@ missing.
 | 14 | Vulnerability management | **Partial** (v0.8.0) | package update lists; daily CVE matching against OSV.dev for Debian, Ubuntu and Alpine (opt-in): severity, fixed versions, new-finding alerts | RPM-based distributions, container image scanning, CIS-style checks |
 | 15 | Automation | **Partial** | scheduled commands on chosen nodes with audit | the shared job engine (below), runbooks, approvals |
 | 16 | Uptime | **Done** | HTTP/keyword/JSON/TCP/DNS/ping/WebSocket/DB/heartbeat/metrics checks from controller and nodes, SLOs, status pages | none |
-| 17 | Package updates | **Partial** | list, refresh, upgrade (reauth) | schedules, staged rollouts, reboot coordination, history |
+| 17 | Package updates | **Partial** (v0.8.0) | list, refresh, upgrade (reauth); scheduled rollouts in device order that stop at the first failure, optional reboot when required and wait for the device, per-device history | maintenance windows tied to alert silencing, rollback |
 | 18 | External integrations | **Partial** | notifications (several channels), Cloudflare, Prometheus export, metrics integrations with sealed credentials | webhooks in, more providers |
 | 19 | AI diagnostics | **Missing** | deterministic incident correlation (the required groundwork) | opt-in, read-only, evidence-citing assistant; actions only as proposals that a person approves |
 | 20 | Reporting and compliance | **Partial** | audit log, SLO reports | scheduled PDF/CSV reports, compliance checks, evidence export |
@@ -144,3 +144,48 @@ Fixed along the way: a job refused by device policy failed straight away, but ba
 Also fixed: running the full test suite as root, for the first time, found that commands run as a user without a home directory (such as `nobody`) failed with a misleading `fork/exec /bin/sh: no such file or directory`. They now start in `/`. The suite passes in three setups: as root with the `raynodes` service account, as root without it, and as an unprivileged user.
 
 Known limits: rpm-based distributions aren't matched yet. Network quarantine of a whole device and forensic evidence collection aren't built yet. Signatures must be kept current on the device with `freshclam`.
+
+## Phase 5 results (v0.8.0): apps, storage, systemd, updates
+
+### App catalogue (module `apps`)
+
+- **Where templates live:** templates are compiled into the controller binary, so the release signature covers them, and there is no separately downloaded index. Images are pinned to versions.
+- **How parameters are handled:** parameters are typed (port, IPv4 listen address, name, password) and validated. They go only into the project's `.env` file (mode 0600), never into the Compose text. Empty passwords are generated and shown once to the administrator who deployed.
+- **How deploy jobs keep secrets:** the `.env` is sealed (AES-256-GCM, bound to the target device) inside the job's stored arguments.
+- **What the device does:** it creates a new directory under `/opt/raynodes-apps/` and refuses one that already exists. It runs `docker compose config` before `up -d`.
+- **What a lint test enforces on every template:** no `privileged`, Docker socket, host network or PID namespace, `cap_add` or devices. It also requires images pinned to a version, `no-new-privileges`, and services that listen on 127.0.0.1 by default.
+
+Tested in a disposable Docker-in-Docker container, never against your host's Docker:
+- **nginx:** deployed and answered on localhost; its `.env` had mode 0600.
+- **Duplicate project name:** refused, and the running app was left alone.
+- **PostgreSQL:** deployed with a generated password, which never appears in plain text in the controller's database or its WAL file.
+- **Refusals:** a device without Docker permission refused. Invalid ports and addresses, a newline injected into a value, a bad project name, and a missing re-authentication were all refused.
+
+### Storage health (module `storage`)
+
+Every 5 minutes each device reports mdadm arrays (read from `/proc/mdstat`), ZFS pools (`zpool list`/`status`) and LVM volume groups and logical volumes (`vgs`/`lvs` JSON). All of this is read-only.
+
+An item that turns degraded, rebuilding or failed, or a thin pool over 90% full, raises an alert that resolves on recovery. Alert state is kept in memory, so open problems alert again once after a controller restart.
+
+Tested:
+- The parsers, against real kernel and tool output formats: a healthy RAID1, a degraded RAID5 with a failed member, a recovering RAID1, an inactive array, ZFS states, missing physical volumes, and a nearly full thin pool.
+- End to end, with a device's `mdstat` switched from healthy to degraded and back: the alert opened once and resolved.
+- Real arrays and pools were not created: that needs privileged loop devices on a host.
+
+### systemd
+
+- `svc.detail` reads a fixed list of properties: state, last result and exit status, restart count and policy, memory, CPU, tasks, user, unit file, and dependencies. It never reads `Environment=` or other properties that can hold secrets; a test checks this.
+- `svc.history` lists unit failures and automatic restarts from the last 7 days, using systemd's catalog message IDs.
+- Parsing is tested. Running against a live systemd needs a booted system, which wasn't available in the test containers.
+
+### Scheduled updates (module `packages`)
+
+- A rollout lists devices in order and runs on a schedule. For each device it refreshes, upgrades (security-only via unattended-upgrades, or everything) and reads `/var/run/reboot-required`.
+- It reboots only when the rollout allows it and a reboot is required, then waits up to 20 minutes for the device to reconnect.
+- The first failure stops the rollout and sends a notification. Runs are never retried automatically.
+- Saving or running a rollout needs re-authentication, and each device's result is kept for a year.
+
+Tested:
+- A rollout whose first device refuses package operations stopped there and never touched the second device.
+- On a real Ubuntu 24.04 container as root (opt-in with `RAYNODES_LIVE_APT=1`), a full upgrade changed 16 packages and reported the pending reboot. A second run upgraded nothing.
+- The reboot-and-wait path is not tested end to end.

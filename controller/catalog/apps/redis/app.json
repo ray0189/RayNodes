@@ -1,0 +1,7 @@
+{"id":"redis","name":"Redis","version":"7.4","category":"Databases",
+ "description":"Redis with a password and append-only persistence. The password is generated if left empty.",
+ "website":"https://redis.io",
+ "params":[
+  {"key":"BIND","label":"Listen address","type":"bind","default":"127.0.0.1"},
+  {"key":"REDIS_PORT","label":"Port","type":"port","default":"6379"},
+  {"key":"REDIS_PASSWORD","label":"Password","type":"password"}]}

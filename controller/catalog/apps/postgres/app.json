@@ -1,0 +1,9 @@
+{"id":"postgres","name":"PostgreSQL","version":"16","category":"Databases",
+ "description":"PostgreSQL 16 with a persistent volume and a health check. The password is generated if left empty.",
+ "website":"https://www.postgresql.org",
+ "params":[
+  {"key":"BIND","label":"Listen address","type":"bind","default":"127.0.0.1","help":"127.0.0.1 keeps it reachable only from the device."},
+  {"key":"PG_PORT","label":"Port","type":"port","default":"5432"},
+  {"key":"POSTGRES_USER","label":"User","type":"name","default":"app"},
+  {"key":"POSTGRES_DB","label":"Database","type":"name","default":"app"},
+  {"key":"POSTGRES_PASSWORD","label":"Password","type":"password"}]}

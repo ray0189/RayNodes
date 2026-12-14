@@ -28,7 +28,7 @@ var moduleDefs = []moduleDef{
 	{"docker", "Docker and Compose", "Containers, images, volumes, networks and stacks.", nil, []string{"docker."}, false},
 	{"files", "File manager", "Browse, edit, upload and download files within node-policy roots.", []string{"/api/nodes/{id}/download", "/api/nodes/{id}/upload", "/api/files/"}, []string{"files."}, false},
 	{"terminal", "Terminal and commands", "Interactive shells and one-off commands.", nil, []string{"terminal", "exec.run"}, false},
-	{"packages", "Package updates", "List and apply operating-system updates.", nil, []string{"pkg."}, false},
+	{"packages", "Package updates", "List and apply operating-system updates, scheduled rollouts.", []string{"/api/update-schedules"}, []string{"pkg."}, false},
 	{"services", "Services and logs on demand", "systemd services and journal viewing.", nil, []string{"svc.", "logs.journal", "logs.follow"}, false},
 	{"logs", "Central logs", "Collect, search and retain device logs.", []string{"/api/logs"}, nil, false},
 	{"uptime", "Uptime and integrations", "Synthetic checks, heartbeats, status pages, app integrations.", []string{"/api/monitors", "/api/push/", "/api/status-pages", "/api/public/status/"}, []string{"net.probe"}, false},
@@ -40,6 +40,8 @@ var moduleDefs = []moduleDef{
 	{"dashboards", "Custom dashboards", "Saved chart layouts.", []string{"/api/dashboards"}, nil, false},
 	{"backups", "Backups", "Encrypted, deduplicated restic backups, verification and restores.", []string{"/api/backups"}, []string{"backup."}, false},
 	{"prometheus", "Prometheus export", "Token-protected metrics endpoint.", []string{"/api/metrics/prometheus", "/api/metrics-export"}, nil, false},
+	{"apps", "App catalogue", "Deploy curated, version-pinned apps as Compose projects.", []string{"/api/apps/"}, []string{"app."}, false},
+	{"storage", "Storage health", "RAID, ZFS and LVM status with alerts when something degrades.", []string{"/api/storage"}, []string{"storage."}, false},
 	{"vulns", "Vulnerability matching", "Matches installed packages against the OSV.dev database. Sends package names and versions (never hostnames or file contents) to api.osv.dev.", []string{"/api/vulns"}, []string{"pkg.inventory"}, true},
 	{"antivirus", "Antivirus (ClamAV)", "Scheduled and on-demand ClamAV scans on devices that allow them, with quarantine of detected files.", []string{"/api/av"}, []string{"av."}, true},
 }

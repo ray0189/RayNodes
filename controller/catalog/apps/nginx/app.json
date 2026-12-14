@@ -1,0 +1,6 @@
+{"id":"nginx","name":"Static website (nginx)","version":"1.27","category":"Web",
+ "description":"Serves static files from a volume with nginx. Read-only container filesystem.",
+ "website":"https://nginx.org",
+ "params":[
+  {"key":"BIND","label":"Listen address","type":"bind","default":"127.0.0.1","help":"127.0.0.1 keeps it reachable only from the device; 0.0.0.0 exposes it on the network."},
+  {"key":"HTTP_PORT","label":"Port","type":"port","default":"8080"}]}

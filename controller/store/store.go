@@ -337,6 +337,28 @@ var migrations = []string{
 		detail TEXT NOT NULL,
 		seconds INTEGER NOT NULL);
 	CREATE INDEX av_scans_node ON av_scans(node_id, at);`,
+	// 15: update schedules and history
+	`CREATE TABLE update_schedules(
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		nodes TEXT NOT NULL,
+		schedule TEXT NOT NULL DEFAULT '',
+		security_only INTEGER NOT NULL DEFAULT 1,
+		reboot TEXT NOT NULL DEFAULT 'never',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		created_by TEXT NOT NULL,
+		updated_at INTEGER NOT NULL);
+	CREATE TABLE update_history(
+		id INTEGER PRIMARY KEY,
+		node_id TEXT NOT NULL,
+		at INTEGER NOT NULL,
+		ok INTEGER NOT NULL,
+		upgraded INTEGER NOT NULL,
+		rebooted INTEGER NOT NULL,
+		reboot_pending INTEGER NOT NULL,
+		detail TEXT NOT NULL,
+		schedule_id INTEGER);
+	CREATE INDEX update_history_node ON update_history(node_id, at);`,
 }
 
 func Open(path string) (*Store, error) {

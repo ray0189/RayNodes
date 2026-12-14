@@ -1,0 +1,10 @@
+services:
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
+    ports: ["${BIND}:${REDIS_PORT}:6379"]
+    volumes: ["data:/data"]
+volumes:
+  data: {}

@@ -1,0 +1,11 @@
+services:
+  web:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: ["/var/cache/nginx", "/var/run", "/tmp"]
+    ports: ["${BIND}:${HTTP_PORT}:80"]
+    volumes: ["site:/usr/share/nginx/html:ro"]
+volumes:
+  site: {}

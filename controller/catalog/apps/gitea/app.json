@@ -1,0 +1,7 @@
+{"id":"gitea","name":"Gitea","version":"1.22","category":"Developer tools",
+ "description":"Self-hosted Git service with SQLite storage. Finish setup in its web page on first visit.",
+ "website":"https://about.gitea.com",
+ "params":[
+  {"key":"BIND","label":"Listen address","type":"bind","default":"127.0.0.1"},
+  {"key":"HTTP_PORT","label":"Web port","type":"port","default":"3000"},
+  {"key":"SSH_PORT","label":"SSH port","type":"port","default":"2222"}]}

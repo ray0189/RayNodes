@@ -68,6 +68,8 @@ type Server struct {
 	jobs       jobEngine
 	bsched     backupSched
 	avsched    avSched
+	storage    storageState
+	updsched   updSched
 	corr       *correlator
 	series     *seriesCache
 	// alertGroupWait batches notifications arriving close together; 0 sends at once.
@@ -163,9 +165,11 @@ func (s *Server) Start(ctx context.Context) {
 	go s.RunSecurity(ctx)
 	go s.RunJobs(ctx)
 	go s.RunVulns(ctx)
+	go s.RunStorage(ctx)
 	s.reloadTasks()
 	s.reloadBackupSchedule()
 	s.reloadAVSchedule()
+	s.reloadUpdateSchedule()
 	go func() { <-ctx.Done(); s.stopTasks() }()
 }
 
@@ -312,6 +316,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/av/scan", s.authed("operator", s.handleAVScan))
 	mux.HandleFunc("GET /api/av/quarantine", s.authed("viewer", s.handleAVQuarantineList))
 	mux.HandleFunc("POST /api/av/action", s.authed("admin", s.handleAVAction))
+	mux.HandleFunc("GET /api/storage", s.authed("viewer", s.handleStorage))
+	mux.HandleFunc("GET /api/update-schedules", s.authed("viewer", s.handleUpdateSchedules))
+	mux.HandleFunc("POST /api/update-schedules", s.authed("admin", s.handleUpdateSave))
+	mux.HandleFunc("POST /api/update-schedules/run", s.authed("admin", s.handleUpdateRun))
+	mux.HandleFunc("GET /api/apps/catalog", s.authed("viewer", s.handleCatalog))
+	mux.HandleFunc("POST /api/apps/deploy", s.authed("admin", s.handleAppDeploy))
 	mux.HandleFunc("GET /api/jobs", s.authed("viewer", s.handleJobs))
 	mux.HandleFunc("POST /api/jobs", s.authed("operator", s.handleJobStart))
 	mux.HandleFunc("POST /api/jobs/{jid}/cancel", s.authed("viewer", s.handleJobCancel))
