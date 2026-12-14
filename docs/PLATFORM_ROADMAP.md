@@ -13,8 +13,8 @@ missing.
 | 1 | Advanced monitoring | **Done** (extend) | 5 s metrics with 3 retention tiers, PSI, SMART, GPU, containers, logs with search, alerts with maintenance, inhibition, grouping and escalation, anomaly and forecast rules, incident correlation, Prometheus export, service map, dashboards | eBPF collectors (opt-in), OTLP ingest |
 | 2 | Docker and Compose | **Done** (extend) | containers, images, volumes, networks, stacks, compose read/write, logs, stats, OOM/restart events | image update checks, per-stack resource limits UI, registry credentials |
 | 3 | App catalogue | **Missing** | compose write op to build on | signed, versioned template index; deploy form; per-app monitoring and backup templates; updates; optional Cloudflare publishing (the tunnel integration exists) |
-| 4 | Cross-node file manager | **Partial** | single-pane browser, read/write/rename/delete/mkdir, streamed upload/download, policy file roots | dual pane, cross-node copy, sync, archives, permissions/ownership edit, search, previews with highlighting, diff, checksums, duplicates, storage analysis, versions |
-| 5 | Resumable transfer engine | **Missing** | one-shot streams over the mTLS tunnel | chunked, content-addressed transfers with resume, progress, cancel, rate limit, end-to-end hash check; direct node-to-node with relay fallback |
+| 4 | Cross-node file manager | **Partial** (v0.8.0) | dual pane over any two devices, drag-and-drop copy between devices, name search, SHA-256 checksums, resumable uploads and downloads, edit/rename/delete/mkdir within policy file roots | sync, archives, permissions/ownership edit, previews with highlighting, diff, duplicates, storage analysis, versions |
+| 5 | Resumable transfer engine | **Partial** (v0.8.0) | 8 MiB ranges each checked with SHA-256, whole-file SHA-256 before the file is moved into place, resume from bytes on disk, progress, cancel, retries, average rate limit, as jobs | direct node-to-node (all data is relayed through the controller), content-addressed deduplication, folders (copies are per file) |
 | 6 | Backup and DR | **Partial** (v0.8.0) | restic plans per device: schedules, retention, verification and prune, snapshot browsing, restores (including onto another device), append-only targets; controller backup/restore | restic/kopia/rclone driver, per-node repository credentials, append-only/immutable targets, schedules, retention, verify, restore, browse, replication; controller backup and restore without re-enrolling |
 | 7 | Storage, RAID, ZFS, LVM | **Partial** | disk.info, SMART, filesystem metrics | mdadm/ZFS/LVM status (read-only first), scrubs, then approved changes |
 | 8 | systemd | **Partial** | list, start/stop/restart, journal | dependency graph, crash history, unit backups, scheduled maintenance, restart policies |
@@ -80,3 +80,28 @@ Known limits:
 - A retry that runs before the device reconnects uses up an attempt.
 - Cross-device restore is covered by unit tests only.
 - Database dumps, Docker volume quiescing, whole-system images, rclone-only providers (Google Drive, OneDrive) and replication between repositories are not built yet.
+
+## Phase 3 results (v0.8.0): transfers and file manager
+
+How a transfer works:
+- Transfers write to a partial file next to the destination (`.<name>.rnpart-<id>`), which accepts only a range that continues exactly where it ends and matches its SHA-256.
+- Before the file is moved into place, the whole file's size and SHA-256 are checked against the source.
+- A failed check discards the partial file. A source that changes during the copy stops the job.
+- Device-to-device copies are jobs, so they get progress, cancel, retries and recovery after a controller restart. They need file permission on both devices, and replacing an existing file needs re-authentication.
+- Browser uploads go in 8 MiB chunks, are checked by the controller and by the device, and resume after a page reload. Downloads support HTTP `Range`.
+- A copied file gets the source's permission bits but never setuid, setgid or sticky.
+
+Opening files on Linux:
+- The parent directory is opened without following symbolic links, and its descriptor's real path is checked against the file roots.
+- The file is then opened relative to that descriptor (`openat`, `O_NOFOLLOW`).
+- A test swaps a directory for a symbolic link between the path check and the open. With the first approach, which checked the path only after opening, that test showed a partial file being created outside the roots. That approach was replaced and the test now passes on Linux.
+
+Tests run on Linux (Ubuntu 24.04), unprivileged:
+- Chunked writes, refusal of gaps, overlaps and corrupt ranges, verification at commit, resume points, the symlink race, and boundary checks.
+- End-to-end, a 20 MiB copy between two enrolled devices was byte-identical with the SHA-256 shown in the job. A device whose policy forbids file access failed at once rather than retrying.
+- A resumable upload interrupted after its first chunk continued, and a ranged download returned correct bytes, with `416` for a range past the end of the file.
+
+Known limits:
+- The older single-shot `files.write`/`files.upload` paths still use path resolution without the descriptor check. Moving them onto `openWithin` is next.
+- Folder copy, sync, archives, previews, diff, duplicate finding and storage analysis are not built yet.
+- Resuming a device-to-device copy after an interruption is covered by the shared resume path (tested through uploads), not by a test that interrupts a copy job.

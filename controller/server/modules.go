@@ -23,7 +23,7 @@ type moduleDef struct {
 
 var moduleDefs = []moduleDef{
 	{"docker", "Docker and Compose", "Containers, images, volumes, networks and stacks.", nil, []string{"docker."}},
-	{"files", "File manager", "Browse, edit, upload and download files within node-policy roots.", []string{"/api/nodes/{id}/download", "/api/nodes/{id}/upload"}, []string{"files."}},
+	{"files", "File manager", "Browse, edit, upload and download files within node-policy roots.", []string{"/api/nodes/{id}/download", "/api/nodes/{id}/upload", "/api/files/"}, []string{"files."}},
 	{"terminal", "Terminal and commands", "Interactive shells and one-off commands.", nil, []string{"terminal", "exec.run"}},
 	{"packages", "Package updates", "List and apply operating-system updates.", nil, []string{"pkg."}},
 	{"services", "Services and logs on demand", "systemd services and journal viewing.", nil, []string{"svc.", "logs.journal", "logs.follow"}},

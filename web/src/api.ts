@@ -41,3 +41,31 @@ export type Node = {
 }
 export type Overview = { total: number; online: number; offline: number; pending_enrolments: number; active_alerts: number; nodes: Node[] }
 export type Me = { id: number; username: string; role: string; csrf: string; totp: boolean; passkeys: number; recovery_codes: number }
+
+const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('')
+
+/** Resumable upload in 8 MiB chunks. The upload id is derived from the
+ *  destination and the file's size and date, so retrying (even after a page
+ *  reload) continues from what already reached the device. Each chunk's
+ *  SHA-256 is checked by the controller and again by the device. */
+export async function resumableUpload(node: string, path: string, file: File, overwrite: boolean, progress: (done: number) => void, signal?: AbortSignal) {
+  const id = hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${node}|${path}|${file.size}|${file.lastModified}`))).slice(0, 24)
+  const q = `node=${encodeURIComponent(node)}&path=${encodeURIComponent(path)}&id=${id}`
+  let off = (await api<{ size: number }>('GET', `/api/files/upload?${q}`)).size
+  if (off > file.size) { await api('POST', `/api/files/upload?${q}`, { abort: true }); off = 0 }
+  const CH = 8 << 20
+  while (off < file.size) {
+    if (signal?.aborted) throw new Error('Upload paused; start it again to resume')
+    const buf = await file.slice(off, Math.min(off + CH, file.size)).arrayBuffer()
+    const r = await fetch(`/api/files/upload?${q}&offset=${off}`, { method: 'PUT', credentials: 'same-origin', signal,
+      headers: { 'X-CSRF-Token': csrf, 'Content-Type': 'application/octet-stream', 'X-Chunk-SHA256': hex(await crypto.subtle.digest('SHA-256', buf)) }, body: buf })
+    const d = await r.json().catch(() => ({}))
+    if (!r.ok) {
+      const m = /partial file has (\d+) bytes/.exec(d.error ?? '')
+      if (m) { off = Number(m[1]); continue } // resync after a concurrent or lost response
+      throw new ApiError(r.status, d.error ?? r.statusText)
+    }
+    off = d.size; progress(off)
+  }
+  return api<{ path: string; size: number; sha256: string }>('POST', `/api/files/upload?${q}`, { size: file.size, overwrite })
+}

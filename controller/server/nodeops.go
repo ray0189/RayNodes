@@ -384,6 +384,10 @@ func (s *Server) handleDownload(w http.ResponseWriter, r *http.Request, rc *reqC
 		writeErr(w, 403, "insufficient permissions for this node")
 		return
 	}
+	if r.Header.Get("Range") != "" || r.URL.Query().Get("resumable") == "1" {
+		s.handleRangeDownload(w, r, rc, node, path)
+		return
+	}
 	st, res, err := s.nodeOp(r.Context(), node, rc.user.Username, "files.download", map[string]string{"path": path}, 30*time.Second)
 	s.audit(rc.user.Username, "files.download", node, outcome(err), path, rc.ip)
 	if err != nil {

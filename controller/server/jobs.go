@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -152,7 +153,12 @@ func (s *Server) runJob(parent context.Context, j store.Job) {
 	}
 	msg := clip(redact.String(err.Error()), 300)
 	var p errPermanent
-	if !errors.As(err, &p) && j.Attempts < j.MaxAttempts {
+	// Refusals that a retry cannot change fail at once.
+	refused := false
+	for _, r := range []string{"disabled by node policy", "outside the file roots", "insufficient permissions", "symbolic link race"} {
+		refused = refused || strings.Contains(err.Error(), r)
+	}
+	if !errors.As(err, &p) && !refused && j.Attempts < j.MaxAttempts {
 		backoff := time.Duration(1<<min(j.Attempts, 6)) * 15 * time.Second
 		s.Store.FinishJob(j.ID, "", fmt.Sprintf("attempt %d failed (%s); retrying in %s", j.Attempts, msg, backoff), "", time.Now().Add(backoff).Unix())
 		return
