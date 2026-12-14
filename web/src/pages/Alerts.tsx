@@ -47,6 +47,28 @@ export function AlertsPage() {
   </>
 }
 
+type Claim = { text: string; evidence: string[] }
+type Diag = { result: { summary: Claim; likely_causes: Claim[]; proposed_actions: Claim[]; unknowns: string[]; dropped_uncited: number; model: string }; evidence: { id: string; kind: string; text: string }[] }
+
+// Opt-in (module "ai"); read-only: proposed actions are text, never run.
+function AIDiagnosis({ id }: { id: number }) {
+  const me = useMe(), act = useAction()
+  const [d, setD] = useState<Diag | null>(null), [busy, setBusy] = useState(false), [show, setShow] = useState<string | null>(null)
+  if (me.role === 'viewer') return null
+  const run = () => { setBusy(true); act(async () => setD(await api<Diag>('POST', `/api/incidents/${id}/diagnose`))).finally(() => setBusy(false)) }
+  const cite = (c: Claim) => <>{c.text} {c.evidence.map(e => <button key={e} className="link small" onClick={() => setShow(show === e ? null : e)}>[{e}]</button>)}</>
+  if (!d) return <p><button className="small" disabled={busy} onClick={run}>{busy ? 'Asking Claude…' : 'Summarise with AI'}</button> <span className="muted small">Sends this incident's redacted details to the Claude API.</span></p>
+  const ev = d.evidence.find(e => e.id === show)
+  return <div className="hyp"><h4>AI summary <span className="muted small">({d.result.model}; check it against the cited evidence)</span></h4>
+    <p>{cite(d.result.summary)}</p>
+    {d.result.likely_causes.length > 0 && <><b className="small">Likely causes</b><ul>{d.result.likely_causes.map((c, k) => <li key={k}>{cite(c)}</li>)}</ul></>}
+    {d.result.proposed_actions.length > 0 && <><b className="small">Suggested next steps (not run automatically)</b><ul>{d.result.proposed_actions.map((c, k) => <li key={k}>{cite(c)}</li>)}</ul></>}
+    {d.result.unknowns.length > 0 && <><b className="small">Open questions</b><ul>{d.result.unknowns.map((u, k) => <li key={k} className="small">{u}</li>)}</ul></>}
+    {d.result.dropped_uncited > 0 && <p className="muted small">{d.result.dropped_uncited} statement(s) without valid evidence were removed.</p>}
+    {ev && <pre className="small">{ev.id} ({ev.kind}): {ev.text}</pre>}
+  </div>
+}
+
 function Incidents({ host }: { host: (id: string) => string }) {
   const [all, setAll] = useState(false)
   const [incs] = usePoll<Inc[]>(`/api/incidents?state=${all ? 'all' : 'open'}`, 10000)
@@ -62,6 +84,7 @@ function Incidents({ host }: { host: (id: string) => string }) {
           {i.data.hypotheses.map(h => <div key={h.key} className="hyp"><b>{h.title}</b> <span className={`badge ${h.confidence === 'high' ? 'ok' : h.confidence === 'medium' ? 'warn' : ''}`}>{h.confidence} confidence</span>
             <ul>{h.reasons.map((r, k) => <li key={k} className="small">{r}</li>)}</ul></div>)}
           <p className="muted small">{i.data.note}</p>
+          <AIDiagnosis id={i.id} />
           <h4>Timeline</h4>
           <table className="inner"><thead><tr><th>Time</th><th>Signal</th><th>Devices</th><th>Linked by</th><th>Resolved</th></tr></thead><tbody>
             {[...i.data.events].sort((a, b) => a.at - b.at).map((e, k) => <tr key={k}><td className="small">{fmtTime(e.at)}</td><td>{e.title}{e.point && <span className="badge">event</span>}</td>

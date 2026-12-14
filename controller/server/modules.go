@@ -41,6 +41,7 @@ var moduleDefs = []moduleDef{
 	{"backups", "Backups", "Encrypted, deduplicated restic backups, verification and restores.", []string{"/api/backups"}, []string{"backup."}, false},
 	{"prometheus", "Prometheus export", "Token-protected metrics endpoint.", []string{"/api/metrics/prometheus", "/api/metrics-export"}, nil, false},
 	{"apps", "App catalogue", "Deploy curated, version-pinned apps as Compose projects.", []string{"/api/apps/"}, []string{"app."}, false},
+	{"ai", "AI diagnostics", "Summarise an incident with Claude, citing evidence. Read-only; sends redacted incident data to the Claude API.", []string{"/api/ai/"}, nil, true},
 	{"virt", "Virtual machines", "Read-only view of libvirt virtual machines on your devices.", []string{"/api/vms"}, []string{"vm."}, false},
 	{"wireguard", "WireGuard", "Read-only view of WireGuard interfaces, peers and handshakes across devices.", []string{"/api/wireguard"}, []string{"wg."}, false},
 	{"storage", "Storage health", "RAID, ZFS and LVM status with alerts when something degrades.", []string{"/api/storage"}, []string{"storage."}, false},

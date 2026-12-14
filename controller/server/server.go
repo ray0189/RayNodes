@@ -46,7 +46,9 @@ type Config struct {
 	// doubles with each attempt).
 	JobRetryBase time.Duration
 	// OSVURL overrides https://api.osv.dev (tests, mirrors).
-	OSVURL           string
+	OSVURL string
+	// AIBaseURL overrides the Claude API address (tests).
+	AIBaseURL        string
 	PublicOrigin     string // e.g. https://management.example.com (required for state-changing requests)
 	AgentURL         string // public URL agents dial, e.g. https://nodes.example.com (optional; else settings)
 	MetricsRetention time.Duration
@@ -287,6 +289,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/dashboards", s.authed("viewer", s.handleDashboards))
 	mux.HandleFunc("POST /api/dashboards", s.authed("viewer", s.handleDashboardSave))
 	mux.HandleFunc("GET /api/servicemap", s.authed("viewer", s.handleServiceMap))
+	mux.HandleFunc("GET /api/ai/config", s.authed("admin", s.handleAIConfig))
+	mux.HandleFunc("POST /api/ai/config", s.authed("admin", s.handleAIConfig))
+	mux.HandleFunc("POST /api/incidents/{id}/diagnose", s.authed("operator", s.handleDiagnose))
 	mux.HandleFunc("GET /api/incidents", s.authed("viewer", s.handleIncidents))
 	mux.HandleFunc("GET /api/forecasts", s.authed("viewer", s.handleForecasts))
 	mux.HandleFunc("GET /api/maintenance", s.authed("viewer", s.handleMaintenance))

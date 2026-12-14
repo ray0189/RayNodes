@@ -28,7 +28,7 @@ missing.
 | 16 | Uptime | **Done** | HTTP/keyword/JSON/TCP/DNS/ping/WebSocket/DB/heartbeat/metrics checks from controller and nodes, SLOs, status pages | none |
 | 17 | Package updates | **Partial** (v0.8.0) | list, refresh, upgrade (reauth); scheduled rollouts in device order that stop at the first failure, optional reboot when required and wait for the device, per-device history | maintenance windows tied to alert silencing, rollback |
 | 18 | External integrations | **Partial** | notifications (several channels), Cloudflare, Prometheus export, metrics integrations with sealed credentials | webhooks in, more providers |
-| 19 | AI diagnostics | **Missing** | deterministic incident correlation (the required groundwork) | opt-in, read-only, evidence-citing assistant; actions only as proposals that a person approves |
+| 19 | AI diagnostics | **Partial** (v0.10.0) | opt-in incident summaries from Claude that must cite numbered, redacted evidence the controller already holds; no tools, no actions; audited | more evidence sources (recent logs, metrics around the incident), per-team opt-in, local model option |
 | 20 | Reporting and compliance | **Partial** (v0.9.0) | audit log, SLO reports; fleet report (JSON/CSV, audited, formula-safe) | scheduled and PDF reports, compliance checks, evidence export |
 
 Cross-cutting:
@@ -217,3 +217,35 @@ Tested:
 - `GET /api/reports/fleet` (JSON, or `?format=csv`) has one row per device the user may monitor: online state, OS, agent, certificate expiry, vulnerability counts, last good backup, last update and pending reboot.
 - CSV cells starting with `= + - @` or a tab are prefixed with `'`, so spreadsheets don't run them as formulas.
 - Every export is audited.
+
+## Phase 7 results (v0.10.0): AI diagnostics
+
+### How it works
+
+- **Opt-in:** this module is off by default. An administrator turns it on and stores a Claude API key, which needs re-authentication. The key is sealed with AES-256-GCM and is never returned by the API.
+- **Who can use it:** an operator who may monitor every device in an incident can ask for a summary of it.
+- **What gets sent:** the controller gathers only evidence it already holds, each item numbered (E1, E2, …):
+  - the incident's events and rule-based hypotheses;
+  - unhealthy storage items, open critical vulnerability counts, and OS, agent version and online state for the devices involved.
+
+  Credentials are removed first: private keys, `password=`/`token=`-style values, Bearer tokens, common API key formats, JWTs, and passwords in URLs. The amount of evidence is capped.
+- **What the model can do:** nothing beyond answering. It gets no tools, so it cannot reach devices. Its proposed actions are only text for a person to consider; nothing runs them.
+- **How the answer is checked:**
+  - The answer must match a JSON schema (structured outputs).
+  - Citations of evidence that doesn't exist are removed, and statements left with no evidence are dropped and counted.
+  - If the summary itself cites nothing, the answer is refused.
+  - The system prompt tells the model to treat evidence text as data, because it comes from monitored machines and may contain injected instructions.
+- **Credential isolation:** the request uses only the administrator's key. The SDK's usual environment and profile defaults are disabled, so neither the controller's environment variables, its base URL nor the host's Anthropic sign-ins can change where the data goes or whose account pays.
+- **Audit:** each request is audited with the incident, how many evidence items were sent, and the model used.
+
+### Tested
+
+- Tests run against a local stand-in for the Claude API:
+  - the module and key gating;
+  - re-authentication when setting the key;
+  - the key never being returned or stored in plain text;
+  - that only the configured key is sent, even with `ANTHROPIC_API_KEY` and `ANTHROPIC_CUSTOM_HEADERS` set in the environment. This test failed before that protection was added;
+  - that no tools are sent;
+  - that a fabricated citation is removed.
+- Redaction and citation checks have unit tests.
+- **Not tested:** a live call to the Claude API, which needs a real key and is billed.
