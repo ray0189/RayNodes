@@ -359,3 +359,16 @@ func TestAnomalyAndForecastRules(t *testing.T) {
 		t.Fatalf("mem forecast should refuse: %+v", fv[1])
 	}
 }
+
+// The second device can have an earlier start (its last-seen time) than the
+// device that opened the incident; grouping must still say "temporal".
+func TestCorrelationGroupingOutOfOrder(t *testing.T) {
+	in := &incident{data: incidentData{Events: []incEvent{
+		{Key: "a", Nodes: []string{"n1"}, At: 100, Link: "first"},
+		{Key: "b", Nodes: []string{"n2"}, At: 95, Link: "temporal"},
+	}}}
+	analyse(in, nil)
+	if in.data.Grouping != "temporal" {
+		t.Fatalf("grouping %q", in.data.Grouping)
+	}
+}

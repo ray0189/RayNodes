@@ -110,6 +110,9 @@ func (s *Server) raise(sig signal) string {
 	if sig.Point && strings.HasPrefix(sig.Key, "security.") {
 		kind = "security"
 	}
+	if sig.Point && strings.HasPrefix(sig.Key, "backup.failed:") {
+		kind = "backup.failed"
+	}
 	s.queue(sig.event(s, kind))
 	return ""
 }

@@ -274,6 +274,23 @@ var migrations = []string{
 		finished_at INTEGER);
 	CREATE INDEX jobs_state ON jobs(state, run_after);
 	CREATE INDEX jobs_created ON jobs(created_at);`,
+	// 12: backup plans
+	`CREATE TABLE backup_plans(
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		node_id TEXT NOT NULL,
+		repo_display TEXT NOT NULL,
+		repo_sealed TEXT NOT NULL,
+		config TEXT NOT NULL,
+		schedule TEXT NOT NULL DEFAULT '',
+		enabled INTEGER NOT NULL DEFAULT 1,
+		created_by TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		last_run_at INTEGER,
+		last_ok_at INTEGER,
+		last_status TEXT NOT NULL DEFAULT '',
+		last_snapshot TEXT NOT NULL DEFAULT '',
+		last_detail TEXT NOT NULL DEFAULT '');`,
 }
 
 func Open(path string) (*Store, error) {

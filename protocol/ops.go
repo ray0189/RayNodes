@@ -18,9 +18,12 @@ const (
 	// CapProbe allows synthetic checks from the node, only to destinations
 	// inside the node policy's probe_allow ranges.
 	CapProbe = "probe"
+	// CapBackup allows backups (read as root) and restores into the node
+	// policy's restore_roots. Granted only by the node policy.
+	CapBackup = "backup"
 )
 
-var AllCaps = []string{CapMonitor, CapTerminal, CapDocker, CapFiles, CapPackages, CapNetwork, CapAdmin, CapLogs, CapProbe}
+var AllCaps = []string{CapMonitor, CapTerminal, CapDocker, CapFiles, CapPackages, CapNetwork, CapAdmin, CapLogs, CapProbe, CapBackup}
 
 const StreamOp = "op"
 
@@ -67,6 +70,12 @@ var Ops = map[string]OpSpec{
 	"sys.listeners":        {Cap: CapMonitor},
 	"sys.connections":      {Cap: CapMonitor},
 	"sec.fim":              {Cap: CapMonitor},
+	"backup.run":           {Cap: CapBackup, Stream: true},
+	"backup.snapshots":     {Cap: CapBackup},
+	"backup.ls":            {Cap: CapBackup},
+	"backup.restore":       {Cap: CapBackup, Dangerous: true, Stream: true},
+	"backup.check":         {Cap: CapBackup, Stream: true},
+	"backup.forget":        {Cap: CapBackup, Dangerous: true},
 	"sec.logins":           {Cap: CapMonitor},
 	"net.probe":            {Cap: CapProbe},
 	"net.trace":            {Cap: CapProbe},

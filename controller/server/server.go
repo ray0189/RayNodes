@@ -61,6 +61,7 @@ type Server struct {
 	sec        secState
 	modules    moduleState
 	jobs       jobEngine
+	bsched     backupSched
 	corr       *correlator
 	series     *seriesCache
 	// alertGroupWait batches notifications arriving close together; 0 sends at once.
@@ -156,6 +157,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.RunSecurity(ctx)
 	go s.RunJobs(ctx)
 	s.reloadTasks()
+	s.reloadBackupSchedule()
 	go func() { <-ctx.Done(); s.stopTasks() }()
 }
 
@@ -285,6 +287,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.authed("admin", s.handleSettings))
 	mux.HandleFunc("POST /api/settings", s.authed("admin", s.handleSaveSettings))
 	mux.HandleFunc("POST /api/settings/test-webhook", s.authed("admin", s.handleTestWebhook))
+	mux.HandleFunc("GET /api/backups", s.authed("viewer", s.handleBackupPlans))
+	mux.HandleFunc("POST /api/backups", s.authed("admin", s.handleBackupPlanSave))
+	mux.HandleFunc("POST /api/backups/{pid}/run", s.authed("operator", s.handleBackupRun))
+	mux.HandleFunc("GET /api/backups/{pid}/snapshots", s.authed("viewer", s.handleBackupSnapshots))
+	mux.HandleFunc("GET /api/backups/{pid}/ls", s.authed("viewer", s.handleBackupLs))
+	mux.HandleFunc("POST /api/backups/{pid}/restore", s.authed("admin", s.handleBackupRestore))
 	mux.HandleFunc("GET /api/jobs", s.authed("viewer", s.handleJobs))
 	mux.HandleFunc("POST /api/jobs", s.authed("operator", s.handleJobStart))
 	mux.HandleFunc("POST /api/jobs/{jid}/cancel", s.authed("viewer", s.handleJobCancel))

@@ -243,9 +243,14 @@ func analyse(in *incident, name func(string) string) {
 	if len(evs) == 0 {
 		return
 	}
+	// How later events joined. The event that opened the incident (link
+	// "first") is skipped wherever it sorts: a later signal can carry an
+	// earlier start time (a device's last-seen time).
 	links := map[string]bool{}
-	for _, e := range evs[1:] {
-		links[e.Link] = true
+	for _, e := range evs {
+		if e.Link != "first" {
+			links[e.Link] = true
+		}
 	}
 	switch {
 	case len(evs) == 1:

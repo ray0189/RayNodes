@@ -25,7 +25,8 @@ import (
 var ErrOffline = errors.New("node is offline")
 
 // internalOps are only ever issued by the controller itself.
-var internalOps = map[string]bool{"fwd.dial": true, "fwd.config": true, "sec.fim": true, "sec.logins": true} // controller-only
+var internalOps = map[string]bool{"fwd.dial": true, "fwd.config": true, "sec.fim": true, "sec.logins": true,
+	"backup.run": true, "backup.snapshots": true, "backup.ls": true, "backup.restore": true, "backup.check": true, "backup.forget": true} // controller-only
 
 // can enforces role and per-node grants. The frontend is never trusted.
 func (s *Server) can(u *store.User, nodeID, cap string) bool {

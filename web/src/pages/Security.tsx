@@ -3,7 +3,7 @@ import { api, type Node } from '../api'
 import { Empty, fmtTime, Modal, useAction, useConfirm, useMe, usePoll } from '../ui'
 import { MetricsExport, SecurityMonitoring } from './Observe'
 
-const CAPS = ['monitor', 'terminal', 'docker', 'files', 'packages', 'network', 'admin']
+const CAPS = ['monitor', 'terminal', 'docker', 'files', 'packages', 'network', 'backup', 'admin']
 type Grant = { node_id: string; caps: string[] }
 type User = { id: number; username: string; role: string; disabled: boolean; totp: boolean; passkeys: number; grants: Grant[] }
 

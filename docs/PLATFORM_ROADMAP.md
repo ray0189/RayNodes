@@ -15,7 +15,7 @@ missing.
 | 3 | App catalogue | **Missing** | compose write op to build on | signed, versioned template index; deploy form; per-app monitoring and backup templates; updates; optional Cloudflare publishing (the tunnel integration exists) |
 | 4 | Cross-node file manager | **Partial** | single-pane browser, read/write/rename/delete/mkdir, streamed upload/download, policy file roots | dual pane, cross-node copy, sync, archives, permissions/ownership edit, search, previews with highlighting, diff, checksums, duplicates, storage analysis, versions |
 | 5 | Resumable transfer engine | **Missing** | one-shot streams over the mTLS tunnel | chunked, content-addressed transfers with resume, progress, cancel, rate limit, end-to-end hash check; direct node-to-node with relay fallback |
-| 6 | Backup and DR | **Missing** | none (only the controller's own SQLite) | restic/kopia/rclone driver, per-node repository credentials, append-only/immutable targets, schedules, retention, verify, restore, browse, replication; controller backup and restore without re-enrolling |
+| 6 | Backup and DR | **Partial** (v0.8.0) | restic plans per device: schedules, retention, verification and prune, snapshot browsing, restores (including onto another device), append-only targets; controller backup/restore | restic/kopia/rclone driver, per-node repository credentials, append-only/immutable targets, schedules, retention, verify, restore, browse, replication; controller backup and restore without re-enrolling |
 | 7 | Storage, RAID, ZFS, LVM | **Partial** | disk.info, SMART, filesystem metrics | mdadm/ZFS/LVM status (read-only first), scrubs, then approved changes |
 | 8 | systemd | **Partial** | list, start/stop/restart, journal | dependency graph, crash history, unit backups, scheduled maintenance, restart policies |
 | 9 | Databases | **Partial** | handshake checks, metrics integrations | per-engine status pages, slow-query views, dump/restore through backups |
@@ -60,3 +60,23 @@ Deferred from the observability roadmap: eBPF collectors (the service map uses `
 - **Modules:** 14 optional modules, all enabled by default. A disabled module's API routes return 404, its device operations are refused at the controller's single operation gateway, and its background loops stop. Changing modules needs an administrator with password or 2FA and is audited. The UI hides disabled pages.
 - **Jobs:** a durable job table with a pool of 4 workers. Jobs have progress, cancellation, hard timeouts, retries with exponential backoff (permanent errors and panics are not retried), audit records, a 500-job queue limit and 30-day retention. After a controller restart, jobs that were running are retried if they have attempts left and failed otherwise. The first job kind is an on-demand file-integrity scan.
 - **Controller backup and restore:** `raynodes-controller backup|restore`, encrypted with age. Tested on Linux: a backup was taken from a running controller, the controller was destroyed, and the backup was restored onto a new one. The device reconnected under its original ID with the same CA fingerprint and no re-enrolment. A wrong passphrase, a tampered file, path traversal, links and unknown entries are all refused before anything is written.
+
+## Phase 2 results (v0.8.0): backups
+
+Engine: restic, run on the device by the root helper with `nice`, `GOMAXPROCS=2` and `GOMEMLIMIT=1GiB`. The device has to opt in (`allow_backup`), and restores only write inside its `restore_roots`. Backup operations are controller-only: users act through plans, which are permission-checked and audited.
+
+Credentials: each plan's repository password and storage keys are sealed with AES-256-GCM under a purpose bound to the plan's device, so a sealed value cannot be replayed for another device. Credentials are sent only for the duration of a job and pass to restic in its environment, never as arguments. Repository strings that could inject options into ssh or rclone are refused. Changing a plan's repository requires entering the password again.
+
+Tested on Linux (Ubuntu 24.04, restic 0.16.4, rest-server with `--append-only`):
+- Incremental backups to a local repository and an append-only rest-server. Retention "keep last 2" removed the oldest local snapshot. The append-only plan never asked for a deletion.
+- A device trying to delete its own off-site snapshots with its own credentials got `403 Forbidden`; all snapshots survived.
+- Snapshot browsing, and a restore that was byte-identical (203 files, modes and owners preserved).
+- Restores outside `restore_roots`, into a non-empty directory, or without re-authentication were refused.
+- Verification (`check --read-data-subset=10%`) followed by a prune.
+- Killing the device's helper mid-backup: the job failed over to retries. Restarting the controller mid-backup: the job was requeued, the device stopped restic when the stream dropped, and the retry completed.
+
+Known limits:
+- **Resuming is not incremental within a run.** Restic 0.16 did not reuse 101 MiB uploaded by an interrupted run; the retry uploaded the full 300 MiB again. Restic only reuses data it has already indexed, which it does periodically during long runs. Leftover data is removed by the next prune, which never happens on append-only targets.
+- A retry that runs before the device reconnects uses up an attempt.
+- Cross-device restore is covered by unit tests only.
+- Database dumps, Docker volume quiescing, whole-system images, rclone-only providers (Google Drive, OneDrive) and replication between repositories are not built yet.

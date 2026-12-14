@@ -41,6 +41,11 @@ type Policy struct {
 	// FIMPaths adds absolute paths or globs to the files whose digests are
 	// watched for changes (the defaults always apply).
 	FIMPaths []string `json:"fim_paths,omitempty"`
+	// AllowBackup lets the controller run restic backups of this node (as
+	// root, read-only). RestoreRoots lists the only directories restores may
+	// write into; empty disables restores.
+	AllowBackup  bool     `json:"allow_backup,omitempty"`
+	RestoreRoots []string `json:"restore_roots,omitempty"`
 }
 
 func (p Policy) Allows(cap string) bool {
@@ -63,6 +68,8 @@ func (p Policy) Allows(cap string) bool {
 		return p.CollectLogs
 	case protocol.CapProbe:
 		return len(p.ProbeAllow) > 0
+	case protocol.CapBackup:
+		return p.AllowBackup
 	}
 	return false
 }

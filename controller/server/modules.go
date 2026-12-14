@@ -35,6 +35,7 @@ var moduleDefs = []moduleDef{
 	{"security", "Security monitoring", "File integrity and SSH login monitoring.", []string{"/api/security/"}, []string{"sec."}},
 	{"servicemap", "Service map", "Connections between processes and devices.", []string{"/api/servicemap"}, []string{"sys.connections"}},
 	{"dashboards", "Custom dashboards", "Saved chart layouts.", []string{"/api/dashboards"}, nil},
+	{"backups", "Backups", "Encrypted, deduplicated restic backups, verification and restores.", []string{"/api/backups"}, []string{"backup."}},
 	{"prometheus", "Prometheus export", "Token-protected metrics endpoint.", []string{"/api/metrics/prometheus", "/api/metrics-export"}, nil},
 }
 
