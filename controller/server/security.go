@@ -16,6 +16,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -63,6 +64,9 @@ func (s *Server) RunSecurity(ctx context.Context) {
 
 // securityOnce runs whichever collectors are due on each online device.
 func (s *Server) securityOnce(ctx context.Context) {
+	if !s.modOn("security") {
+		return
+	}
 	st := &s.sec
 	st.mu.Lock()
 	if st.lastFIM == nil {
@@ -118,18 +122,21 @@ func isCriticalFIM(p string) bool {
 	return false
 }
 
-func (s *Server) collectFIM(ctx context.Context, node, host string) {
+func (s *Server) collectFIM(ctx context.Context, node, host string) { s.collectFIMErr(ctx, node, host) }
+
+func (s *Server) collectFIMErr(ctx context.Context, node, host string) error {
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
 	_, raw, err := s.nodeOp(cctx, node, "controller", "sec.fim", nil, 2*time.Minute)
 	if err != nil {
-		return
+		return err
 	}
 	var cur []ops.FileState
 	if json.Unmarshal(raw, &cur) != nil {
-		return
+		return errors.New("invalid scan result from the device")
 	}
 	s.applyFIM(node, host, cur)
+	return nil
 }
 
 // applyFIM compares a scan with the stored baseline, records and notifies

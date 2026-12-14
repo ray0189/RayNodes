@@ -26,6 +26,26 @@ Note the printed **CA fingerprint**. It is also shown under Dashboard → Securi
 ## 3. Node (NAS, other servers)
 Choose **[2] Node**. Enter `https://nodes.example.com` and the CA fingerprint. A pairing code appears. In the dashboard, go to Devices → Add Device, enter the code, check that the fingerprint matches what the node printed, confirm your password, and approve.
 
+## 4. Back up and restore the controller
+
+A controller backup holds a consistent snapshot of the database, the CA certificate and key, the key that encrypts stored secrets, and the Cloudflare tunnel token if one exists. It is encrypted with [age](https://age-encryption.org) using a passphrase of at least 12 characters. Keep the passphrase apart from the backup: anyone with both can impersonate your controller to every node.
+
+The passphrase is read from a file (mode 0600) or the `RAYNODES_BACKUP_PASSPHRASE` environment variable, never from a command-line argument.
+
+```bash
+raynodes-controller backup --data /var/lib/raynodes --passphrase-file /root/rn-pass --out /root/raynodes-$(date +%F).rnbak
+```
+
+The backup can be taken while the controller is running. To restore, stop the controller and restore into an empty data directory:
+
+```bash
+raynodes-controller restore --data /var/lib/raynodes --passphrase-file /root/rn-pass --in /root/raynodes-2026-12-14.rnbak
+```
+
+Then start the controller. Nodes keep their enrolment: they pin the same CA fingerprint and reconnect by themselves. Restore checks the passphrase, every file's checksum and the database's integrity before anything is written; a damaged or tampered backup changes nothing. `--force` replaces an existing data directory.
+
+Do not run `raynodes-controller fingerprint` or `serve` against an empty data directory before restoring: either one creates a new CA, and nodes will refuse it.
+
 ## Local development
 ```bash
 cd web && npm ci && npm run build && cd ..

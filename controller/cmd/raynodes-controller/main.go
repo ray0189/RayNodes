@@ -46,6 +46,8 @@ func main() {
 		s := mustServer(*data, "")
 		fmt.Println(s.CA.Fingerprint())
 		s.Close()
+	case "backup", "restore":
+		backupCmd(os.Args[1], os.Args[2:])
 	case "version":
 		fmt.Println(server.Version)
 	default:
@@ -54,7 +56,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: raynodes-controller serve|admin create|fingerprint|version")
+	fmt.Fprintln(os.Stderr, "usage: raynodes-controller serve|admin create|fingerprint|backup|restore|version")
 	os.Exit(2)
 }
 

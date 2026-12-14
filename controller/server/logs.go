@@ -42,6 +42,9 @@ func (s *Server) handleLogs(ac *agentConn, st net.Conn) {
 		if len(b.Lines) > protocol.MaxLogBatch {
 			return // protocol violation
 		}
+		if !s.modOn("logs") {
+			b.Lines = nil // acknowledged and discarded: central logs are off
+		}
 		now := s.now()
 		skew := time.Duration(0)
 		if !b.AgentNow.IsZero() {

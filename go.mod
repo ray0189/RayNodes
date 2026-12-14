@@ -3,6 +3,7 @@ module github.com/raynodes/raynodes
 go 1.27.5
 
 require (
+	filippo.io/age v1.2.1
 	github.com/coder/websocket v1.8.16
 	github.com/creack/pty v1.1.24
 	github.com/go-webauthn/webauthn v0.18.2

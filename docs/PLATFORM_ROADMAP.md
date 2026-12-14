@@ -35,8 +35,8 @@ Cross-cutting:
 
 | Area | Status | Missing |
 |------|--------|---------|
-| Optional modules | **Missing** | module registry; enable/disable per installation and per node; disabled modules expose no routes and run no ops |
-| Background job engine | **Missing** | one durable job table for scans, backups, transfers, deployments, updates: progress, cancel, timeout, retry, audit, resume after restart |
+| Optional modules | **Done** (v0.8.0) | Per-node module selection (node policy capabilities already restrict nodes); agent-side skipping of log collection when central logs are off |
+| Background job engine | **Done** (v0.8.0) | Moving existing long operations (package upgrades, agent updates, scheduled tasks) onto it |
 | Approvals | **Partial** | reauth exists for dangerous ops; add a two-person rule option for destructive storage, network and recovery operations |
 
 ## Phased roadmap
@@ -45,7 +45,7 @@ Each phase ships on its own, keeps existing installations working, and is
 released only after its tests (unit, integration, real Linux, failure and
 interruption) pass.
 
-1. **Foundation.** Module registry (the controller and agent refuse ops of disabled modules), the durable job engine, and controller backup and restore that keeps node enrolments (CA key and database snapshot, encrypted with an operator passphrase).
+1. **Foundation (done in v0.8.0).** Module registry (the controller and agent refuse ops of disabled modules), the durable job engine, and controller backup and restore that keeps node enrolments (CA key and database snapshot, encrypted with an operator passphrase).
 2. **Backup and DR (#6).** Restic as the engine, run by the agent's helper under resource limits. Each node gets its own repository and credentials, and the controller holds no node's repository password unless the operator chooses to escrow it. Targets that support append-only or object lock (rest-server `--append-only`, S3 object lock) protect history against a compromised node. rclone covers the other providers. Includes verification, restore, snapshot browsing and cross-node restore.
 3. **Transfer engine (#5) and file manager (#4).** Chunked transfers that resume, verify each chunk and the whole file with SHA-256, with rate limits, through the job engine. Then the dual-pane UI, cross-node copy and the remaining features. Archive extraction is size-, count- and path-checked, and previews are rendered as text only.
 4. **Security (#12, #13, #14).** CVE matching, the ClamAV module, and agent-enforced quarantine with forensics.
@@ -54,3 +54,9 @@ interruption) pass.
 7. **AI diagnostics (#19).** Opt-in and read-only: it summarises incidents with cited evidence and can only propose actions.
 
 Deferred from the observability roadmap: eBPF collectors (the service map uses `/proc`), OTLP ingest, and CVE matching (now part of phase 4 above).
+
+## Phase 1 results (v0.8.0)
+
+- **Modules:** 14 optional modules, all enabled by default. A disabled module's API routes return 404, its device operations are refused at the controller's single operation gateway, and its background loops stop. Changing modules needs an administrator with password or 2FA and is audited. The UI hides disabled pages.
+- **Jobs:** a durable job table with a pool of 4 workers. Jobs have progress, cancellation, hard timeouts, retries with exponential backoff (permanent errors and panics are not retried), audit records, a 500-job queue limit and 30-day retention. After a controller restart, jobs that were running are retried if they have attempts left and failed otherwise. The first job kind is an on-demand file-integrity scan.
+- **Controller backup and restore:** `raynodes-controller backup|restore`, encrypted with age. Tested on Linux: a backup was taken from a running controller, the controller was destroyed, and the backup was restored onto a new one. The device reconnected under its original ID with the same CA fingerprint and no re-enrolment. A wrong passphrase, a tampered file, path traversal, links and unknown entries are all refused before anything is written.

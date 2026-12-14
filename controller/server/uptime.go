@@ -171,6 +171,9 @@ func (s *Server) RunUptime(ctx context.Context) {
 			return
 		case <-t.C:
 		}
+		if !s.modOn("uptime") {
+			continue
+		}
 		ms, err := s.Store.Monitors()
 		if err != nil {
 			continue

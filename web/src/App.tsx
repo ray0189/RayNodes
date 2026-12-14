@@ -8,6 +8,7 @@ import { FilesPage } from './pages/Files'
 import { ServicesPage } from './pages/Services'
 import { NetworkingPage } from './pages/Networking'
 import { DashboardsPage } from './pages/Dashboards'
+import { JobsPanel } from './pages/Jobs'
 import { AutomationPage } from './pages/Automation'
 import { AlertsPage } from './pages/Alerts'
 import { UptimePage } from './pages/Uptime'
@@ -16,7 +17,7 @@ import { SecurityPage } from './pages/Security'
 import { SettingsPage } from './pages/Settings'
 import { StatusPublic } from './pages/StatusPublic'
 
-const NAV = [['overview', 'Overview'], ['dashboards', 'Dashboards'], ['devices', 'Devices'], ['terminal', 'Terminal'], ['docker', 'Docker'], ['files', 'Files'], ['services', 'Services'], ['networking', 'Networking'], ['automation', 'Automation'], ['uptime', 'Uptime'], ['logs', 'Logs'], ['alerts', 'Alerts'], ['security', 'Security'], ['settings', 'Settings']] as const
+const NAV = [['overview', 'Overview'], ['dashboards', 'Dashboards'], ['devices', 'Devices'], ['terminal', 'Terminal'], ['docker', 'Docker'], ['files', 'Files'], ['services', 'Services'], ['networking', 'Networking'], ['automation', 'Automation'], ['uptime', 'Uptime'], ['logs', 'Logs'], ['alerts', 'Alerts'], ['jobs', 'Jobs'], ['security', 'Security'], ['settings', 'Settings']] as const
 type Page = (typeof NAV)[number][0]
 
 export default function App() {
@@ -30,10 +31,12 @@ function ConsoleApp() {
   const [page, setPage] = useState<Page>(() => (location.hash.slice(1) as Page) || 'overview')
   const refreshMe = useCallback(() => api<Me>('GET', '/api/me').then(m => { setCsrf(m.csrf); setMe(m) }).catch(() => setMe(null)), [])
   useEffect(() => { refreshMe() }, [refreshMe])
+  const [off, setOff] = useState<Set<string>>(new Set())
+  useEffect(() => { if (me) api<{ id: string; enabled: boolean }[]>('GET', '/api/modules').then(ms => setOff(new Set(ms.filter(m => !m.enabled).map(m => m.id)))).catch(() => {}) }, [me])
   useEffect(() => { location.hash = page }, [page])
   if (me === undefined) return null
   if (me === null) return <Login onLogin={refreshMe} />
-  const nav = NAV.filter(([id]) => (id !== 'settings' || me.role === 'admin'))
+  const nav = NAV.filter(([id]) => (id !== 'settings' || me.role === 'admin') && !off.has(id))
   return <MeCtx.Provider value={me}><ToastProvider><ConfirmProvider>
     <div className="shell">
       <aside>
@@ -43,7 +46,7 @@ function ConsoleApp() {
       </aside>
       <main><PageBoundary key={page}>{{
         overview: <OverviewPage go={p => setPage(p as Page)} />, devices: <DevicesPage />, terminal: <TerminalPage />, docker: <DockerPage />, files: <FilesPage />,
-        services: <ServicesPage />, dashboards: <DashboardsPage />, networking: <NetworkingPage />, automation: <AutomationPage />, uptime: <UptimePage />, logs: <LogsPage />, alerts: <AlertsPage />, security: <SecurityPage refreshMe={refreshMe} />, settings: <SettingsPage />,
+        services: <ServicesPage />, dashboards: <DashboardsPage />, networking: <NetworkingPage />, automation: <AutomationPage />, uptime: <UptimePage />, logs: <LogsPage />, alerts: <AlertsPage />, jobs: <><h2>Jobs</h2><JobsPanel /></>, security: <SecurityPage refreshMe={refreshMe} />, settings: <SettingsPage />,
       }[page]}</PageBoundary></main>
     </div>
   </ConfirmProvider></ToastProvider></MeCtx.Provider>

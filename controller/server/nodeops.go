@@ -61,6 +61,9 @@ func (s *Server) nodeOp(ctx context.Context, nodeID, actor, op string, args any,
 	if protocol.Ops[op].Internal {
 		return nil, nil, errors.New("operation is internal to the node")
 	}
+	if m := moduleOfOp(op); m != "" && !s.modOn(m) {
+		return nil, nil, errors.New("the " + m + " module is disabled")
+	}
 	ac := s.hub.get(nodeID)
 	if ac == nil {
 		return nil, nil, ErrOffline

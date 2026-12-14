@@ -253,6 +253,27 @@ var migrations = []string{
 		updated_at INTEGER NOT NULL);
 	ALTER TABLE monitors ADD COLUMN secret TEXT NOT NULL DEFAULT '';
 	ALTER TABLE monitor_results ADD COLUMN metrics TEXT;`,
+	// 11: background jobs
+	`CREATE TABLE jobs(
+		id INTEGER PRIMARY KEY,
+		kind TEXT NOT NULL,
+		node_id TEXT NOT NULL DEFAULT '',
+		title TEXT NOT NULL,
+		args TEXT NOT NULL DEFAULT '{}',
+		state TEXT NOT NULL,
+		progress REAL NOT NULL DEFAULT 0,
+		detail TEXT NOT NULL DEFAULT '',
+		result TEXT NOT NULL DEFAULT '',
+		attempts INTEGER NOT NULL DEFAULT 0,
+		max_attempts INTEGER NOT NULL DEFAULT 1,
+		timeout_sec INTEGER NOT NULL,
+		created_by TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		run_after INTEGER NOT NULL DEFAULT 0,
+		started_at INTEGER,
+		finished_at INTEGER);
+	CREATE INDEX jobs_state ON jobs(state, run_after);
+	CREATE INDEX jobs_created ON jobs(created_at);`,
 }
 
 func Open(path string) (*Store, error) {

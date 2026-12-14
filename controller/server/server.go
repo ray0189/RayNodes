@@ -59,6 +59,8 @@ type Server struct {
 	flow       *alertFlow
 	prom       promCache
 	sec        secState
+	modules    moduleState
+	jobs       jobEngine
 	corr       *correlator
 	series     *seriesCache
 	// alertGroupWait batches notifications arriving close together; 0 sends at once.
@@ -152,6 +154,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.RunLogRetention(ctx, 10*time.Minute)
 	go s.RunCollectors(ctx)
 	go s.RunSecurity(ctx)
+	go s.RunJobs(ctx)
 	s.reloadTasks()
 	go func() { <-ctx.Done(); s.stopTasks() }()
 }
@@ -175,6 +178,7 @@ func (s *Server) RunMaintenance(ctx context.Context) {
 		_ = s.Store.PurgeMaintenance(now.Add(-30 * 24 * time.Hour))
 		_ = s.Store.PurgeIncidents(now.Add(-400 * 24 * time.Hour))
 		_ = s.Store.PurgeSecurityEvents(now.Add(-90 * 24 * time.Hour))
+		_ = s.Store.PurgeJobs(now.Add(-jobRetention))
 		select {
 		case <-ctx.Done():
 			return
@@ -281,12 +285,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings", s.authed("admin", s.handleSettings))
 	mux.HandleFunc("POST /api/settings", s.authed("admin", s.handleSaveSettings))
 	mux.HandleFunc("POST /api/settings/test-webhook", s.authed("admin", s.handleTestWebhook))
+	mux.HandleFunc("GET /api/jobs", s.authed("viewer", s.handleJobs))
+	mux.HandleFunc("POST /api/jobs", s.authed("operator", s.handleJobStart))
+	mux.HandleFunc("POST /api/jobs/{jid}/cancel", s.authed("viewer", s.handleJobCancel))
+	mux.HandleFunc("GET /api/modules", s.authed("viewer", s.handleModules))
+	mux.HandleFunc("POST /api/modules", s.authed("admin", s.handleModulesSave))
 	mux.HandleFunc("GET /api/updates", s.authed("viewer", s.handleUpdates))
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, 404, "not found") })
 	if s.cfg.WebFS != nil {
 		mux.Handle("/", spaHandler(s.cfg.WebFS))
 	}
-	return s.securityHeaders(mux)
+	return s.securityHeaders(s.moduleGate(mux))
 }
 
 func (s *Server) securityHeaders(next http.Handler) http.Handler {
