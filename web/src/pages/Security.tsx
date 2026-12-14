@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { api, type Node } from '../api'
 import { Empty, fmtTime, Modal, useAction, useConfirm, useMe, usePoll } from '../ui'
+import { MetricsExport, SecurityMonitoring } from './Observe'
 
 const CAPS = ['monitor', 'terminal', 'docker', 'files', 'packages', 'network', 'admin']
 type Grant = { node_id: string; caps: string[] }
@@ -18,8 +19,10 @@ export function SecurityPage({ refreshMe }: { refreshMe: () => void }) {
       <dt>Agent transport</dt><dd>{info.protocol}</dd><dt>Version</dt><dd>{info.version}</dd></dl>
       <p className="muted small">Nodes pin this fingerprint during installation. Agent traffic is end-to-end encrypted to the controller; Cloudflare relays it without being able to decrypt it. Browser↔dashboard traffic is ordinary HTTPS that Cloudflare terminates — protect it with Cloudflare Access plus RayNodes passkeys/2FA.</p>
     </section>}
+    <SecurityMonitoring />
     <Account refreshMe={refreshMe} />
     {me.role === 'admin' && <Users />}
+    {me.role === 'admin' && <MetricsExport />}
     {me.role === 'admin' && <Audit />}
   </>
 }

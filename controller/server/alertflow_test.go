@@ -33,8 +33,12 @@ func newFlowRig(t *testing.T) *flowRig {
 }
 
 func (r *flowRig) advance(d time.Duration) { r.mu.Lock(); r.now = r.now.Add(d); r.mu.Unlock() }
-func (r *flowRig) online(id string)        { r.s.hub.mu.Lock(); r.s.hub.m[id] = &agentConn{nodeID: id}; r.s.hub.mu.Unlock() }
-func (r *flowRig) offline(id string)       { r.s.hub.mu.Lock(); delete(r.s.hub.m, id); r.s.hub.mu.Unlock() }
+func (r *flowRig) online(id string) {
+	r.s.hub.mu.Lock()
+	r.s.hub.m[id] = &agentConn{nodeID: id}
+	r.s.hub.mu.Unlock()
+}
+func (r *flowRig) offline(id string) { r.s.hub.mu.Lock(); delete(r.s.hub.m, id); r.s.hub.mu.Unlock() }
 func (r *flowRig) take() []notify.Event {
 	r.mu.Lock()
 	defer r.mu.Unlock()

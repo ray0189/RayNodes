@@ -216,6 +216,43 @@ var migrations = []string{
 		data TEXT NOT NULL);
 	CREATE INDEX incidents_open ON incidents(resolved_at);
 	CREATE INDEX incidents_opened ON incidents(opened_at);`,
+	// 10: security monitoring (file integrity, SSH logins), dashboards
+	`CREATE TABLE fim_state(
+		node_id TEXT NOT NULL,
+		path TEXT NOT NULL,
+		sha256 TEXT NOT NULL,
+		size INTEGER NOT NULL,
+		mode TEXT NOT NULL,
+		uid INTEGER NOT NULL,
+		gid INTEGER NOT NULL,
+		mtime INTEGER NOT NULL,
+		PRIMARY KEY(node_id, path)) WITHOUT ROWID;
+	CREATE TABLE security_events(
+		id INTEGER PRIMARY KEY,
+		node_id TEXT NOT NULL,
+		ts INTEGER NOT NULL,
+		kind TEXT NOT NULL,
+		subject TEXT NOT NULL,
+		detail TEXT NOT NULL);
+	CREATE INDEX security_events_node ON security_events(node_id, ts);
+	CREATE INDEX security_events_ts ON security_events(ts);
+	CREATE TABLE ssh_sources(
+		node_id TEXT NOT NULL,
+		user TEXT NOT NULL,
+		ip TEXT NOT NULL,
+		first_seen INTEGER NOT NULL,
+		last_seen INTEGER NOT NULL,
+		count INTEGER NOT NULL,
+		PRIMARY KEY(node_id, user, ip)) WITHOUT ROWID;
+	CREATE TABLE dashboards(
+		id INTEGER PRIMARY KEY,
+		name TEXT NOT NULL,
+		owner TEXT NOT NULL,
+		shared INTEGER NOT NULL DEFAULT 0,
+		spec TEXT NOT NULL,
+		updated_at INTEGER NOT NULL);
+	ALTER TABLE monitors ADD COLUMN secret TEXT NOT NULL DEFAULT '';
+	ALTER TABLE monitor_results ADD COLUMN metrics TEXT;`,
 }
 
 func Open(path string) (*Store, error) {

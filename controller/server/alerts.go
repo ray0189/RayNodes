@@ -52,7 +52,9 @@ func (s *Server) RunAlerts(ctx context.Context, every time.Duration) {
 	}
 }
 
-func ruleKey(rule int64, node string) string { return "rule:" + strconv.FormatInt(rule, 10) + ":" + node }
+func ruleKey(rule int64, node string) string {
+	return "rule:" + strconv.FormatInt(rule, 10) + ":" + node
+}
 
 func (s *Server) evalAlerts(pending map[alertKey]time.Time, open map[alertKey]int64) {
 	rules, err := s.Store.AlertRules()

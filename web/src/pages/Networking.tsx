@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, op, type Node } from '../api'
+import { ServiceMap } from './Observe'
 import { Empty, NodePicker, fmtBytes, useAction, useConfirm, useMe, usePoll } from '../ui'
 
 type Fwd = { id: string; name: string; src_node: string; listen_port: number; dst_node: string; target: string; enabled: boolean; created_by: string }
@@ -7,7 +8,7 @@ type NetInfo = { interfaces: { name: string; mac: string; addrs: string[]; rx: n
 
 export function NetworkingPage() {
   const me = useMe()
-  return <><h2>Networking</h2>{me.role === 'admin' && <Forwards />}<Interfaces /></>
+  return <><h2>Networking</h2>{me.role === 'admin' && <Forwards />}<ServiceMap /><Interfaces /></>
 }
 
 function Forwards() {

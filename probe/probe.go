@@ -43,15 +43,21 @@ type Spec struct {
 	MaxLossPct float64 `json:"max_loss_pct,omitempty"` // down above this (default 50)
 	// db: redis | postgres | mysql (protocol handshake only, no credentials)
 	DBKind string `json:"db_kind,omitempty"`
+	// metrics (app integration): names to read, optional condition, and
+	// credentials supplied per run by the controller.
+	Metrics    []string    `json:"metrics,omitempty"`
+	MetricRule string      `json:"metric_rule,omitempty"`
+	Auth       *Credential `json:"auth,omitempty"`
 }
 
 type Result struct {
-	Up       bool     `json:"up"`
-	Ms       int64    `json:"ms"`
-	Detail   string   `json:"detail"`
-	CertDays *int     `json:"cert_days,omitempty"`
-	LossPct  *float64 `json:"loss,omitempty"`
-	JitterMs *float64 `json:"jitter,omitempty"`
+	Up       bool               `json:"up"`
+	Ms       int64              `json:"ms"`
+	Detail   string             `json:"detail"`
+	CertDays *int               `json:"cert_days,omitempty"`
+	LossPct  *float64           `json:"loss,omitempty"`
+	JitterMs *float64           `json:"jitter,omitempty"`
+	Metrics  map[string]float64 `json:"metrics,omitempty"`
 }
 
 // Guard approves or refuses a destination IP.
@@ -168,6 +174,8 @@ func (s *Spec) Validate() error {
 		return httpURL("http", "https")
 	case "websocket":
 		return httpURL("ws", "wss")
+	case "metrics":
+		return s.validateMetrics()
 	case "tcp":
 		return hostPort()
 	case "db":
@@ -239,6 +247,8 @@ func Run(ctx context.Context, s Spec, g Guard) Result {
 		r = runPing(ctx, s, g)
 	case "websocket":
 		r = runWS(ctx, s, g)
+	case "metrics":
+		r = runMetrics(ctx, s, g)
 	default:
 		r = Result{Detail: "unknown monitor type"}
 	}

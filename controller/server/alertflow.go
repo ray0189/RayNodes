@@ -107,6 +107,9 @@ func (s *Server) raise(sig signal) string {
 	if sig.Point && strings.HasPrefix(sig.Key, "container.") {
 		kind = strings.SplitN(sig.Key, ":", 2)[0] // container.oom / container.restarted
 	}
+	if sig.Point && strings.HasPrefix(sig.Key, "security.") {
+		kind = "security"
+	}
 	s.queue(sig.event(s, kind))
 	return ""
 }

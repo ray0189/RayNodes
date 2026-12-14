@@ -321,7 +321,7 @@ func analyse(in *incident, name func(string) string) {
 		h.Reasons = append(h.Reasons, "Earliest signal in this incident.")
 		if others > 0 {
 			gap := evs[1].At - first.At
-			h.Reasons = append(h.Reasons, fmt.Sprintf("Began %s before the next one.", (time.Duration(gap) * time.Second).String()))
+			h.Reasons = append(h.Reasons, fmt.Sprintf("Began %s before the next one.", (time.Duration(gap)*time.Second).String()))
 			share := 0
 			for _, o := range evs[1:] {
 				if sharesNode(first, o) {

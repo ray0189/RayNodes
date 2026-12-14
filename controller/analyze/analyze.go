@@ -120,9 +120,9 @@ type Forecast struct {
 	PerDay   float64  `json:"per_day"`    // central growth per day
 	PerDayLo float64  `json:"per_day_lo"` // 90% interval for the slope
 	PerDayHi float64  `json:"per_day_hi"`
-	Days     *float64 `json:"days,omitempty"`     // central estimate until Limit
-	DaysLo   *float64 `json:"days_lo,omitempty"`  // soonest plausible
-	DaysHi   *float64 `json:"days_hi,omitempty"`  // latest plausible; nil = no upper bound
+	Days     *float64 `json:"days,omitempty"`    // central estimate until Limit
+	DaysLo   *float64 `json:"days_lo,omitempty"` // soonest plausible
+	DaysHi   *float64 `json:"days_hi,omitempty"` // latest plausible; nil = no upper bound
 	Points   int      `json:"points"`
 	SpanDays float64  `json:"span_days"`
 	Since    int64    `json:"since"` // first point used

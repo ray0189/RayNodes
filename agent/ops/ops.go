@@ -38,6 +38,9 @@ type Policy struct {
 	// ProbeAllow lists CIDRs/IPs this node may run synthetic checks against.
 	// Empty disables probing from this node.
 	ProbeAllow []string `json:"probe_allow,omitempty"`
+	// FIMPaths adds absolute paths or globs to the files whose digests are
+	// watched for changes (the defaults always apply).
+	FIMPaths []string `json:"fim_paths,omitempty"`
 }
 
 func (p Policy) Allows(cap string) bool {

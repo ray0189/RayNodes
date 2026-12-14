@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -30,7 +31,7 @@ func specOf(m store.Monitor) probe.Spec {
 	c := m.Config
 	return probe.Spec{Kind: m.Kind, Target: m.Target, TimeoutSec: m.TimeoutSec, ExpectStatus: m.ExpectStatus, Keyword: m.Keyword,
 		JSONPath: c.JSONPath, JSONExpect: c.JSONExpect, DNSType: c.DNSType, DNSServer: c.DNSServer, DNSExpect: c.DNSExpect,
-		Count: c.Count, MaxLossPct: c.MaxLossPct, DBKind: c.DBKind}
+		Count: c.Count, MaxLossPct: c.MaxLossPct, DBKind: c.DBKind, Metrics: c.Metrics, MetricRule: c.MetricRule}
 }
 
 // validMonitor normalises and checks a monitor (never trusting the client).
@@ -71,7 +72,7 @@ func (s *Server) validMonitor(m *store.Monitor) error {
 	// keep normalised values
 	m.TimeoutSec = sp.TimeoutSec
 	m.Config = store.MonitorConfig{JSONPath: sp.JSONPath, JSONExpect: sp.JSONExpect, DNSType: sp.DNSType, DNSServer: sp.DNSServer,
-		DNSExpect: sp.DNSExpect, Count: sp.Count, MaxLossPct: sp.MaxLossPct, DBKind: sp.DBKind, DependsOn: m.Config.DependsOn}
+		DNSExpect: sp.DNSExpect, Count: sp.Count, MaxLossPct: sp.MaxLossPct, DBKind: sp.DBKind, DependsOn: m.Config.DependsOn, Metrics: sp.Metrics, MetricRule: sp.MetricRule}
 	if m.IntervalSec == 0 {
 		m.IntervalSec = 60
 	}
@@ -105,10 +106,19 @@ func (s *Server) validMonitor(m *store.Monitor) error {
 func (s *Server) runCheck(ctx context.Context, m store.Monitor, source string) (r store.MonitorResult, unknown bool) {
 	start := time.Now()
 	var pr probe.Result
+	spec := specOf(m)
+	if m.Secret != "" {
+		var cr probe.Credential
+		plain, err := s.unseal(m.Secret, "monitor-auth")
+		if err != nil || json.Unmarshal([]byte(plain), &cr) != nil {
+			return store.MonitorResult{TS: start.Unix(), Source: source, Detail: "stored credentials cannot be decrypted"}, false
+		}
+		spec.Auth = &cr
+	}
 	if source == "" {
-		pr = probe.Run(ctx, specOf(m), ControllerProbeGuard)
+		pr = probe.Run(ctx, spec, ControllerProbeGuard)
 	} else {
-		_, raw, err := s.nodeOp(ctx, source, "system:uptime", "net.probe", specOf(m), time.Duration(m.TimeoutSec+10)*time.Second)
+		_, raw, err := s.nodeOp(ctx, source, "system:uptime", "net.probe", spec, time.Duration(m.TimeoutSec+10)*time.Second)
 		if err != nil {
 			if errors.Is(err, ErrOffline) || strings.Contains(err.Error(), "did not respond") {
 				return r, true
@@ -120,7 +130,7 @@ func (s *Server) runCheck(ctx context.Context, m store.Monitor, source string) (
 		pr.Detail = redact.Truncate(redact.String(pr.Detail), 200) // node output is untrusted
 	}
 	return store.MonitorResult{TS: start.Unix(), Up: pr.Up, Ms: pr.Ms, Detail: pr.Detail, CertDays: pr.CertDays, Source: source,
-		LossPct: pr.LossPct, JitterMs: pr.JitterMs}, false
+		LossPct: pr.LossPct, JitterMs: pr.JitterMs, Metrics: boundMetrics(pr.Metrics, m.Config.Metrics)}, false
 }
 
 type monState struct {
@@ -505,6 +515,7 @@ type monitorView struct {
 	Locations []locationView        `json:"locations"`
 	SLO       *sloView              `json:"slo_status,omitempty"`
 	PushURL   string                `json:"push_url,omitempty"` // only right after creation/rotation
+	HasAuth   bool                  `json:"has_auth"`
 }
 
 func (s *Server) handleMonitors(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
@@ -522,7 +533,7 @@ func (s *Server) handleMonitors(w http.ResponseWriter, r *http.Request, rc *reqC
 }
 
 func (s *Server) monitorView(m store.Monitor, now time.Time) monitorView {
-	v := monitorView{Monitor: m, Recent: []store.MonitorResult{}, Locations: []locationView{}}
+	v := monitorView{Monitor: m, Recent: []store.MonitorResult{}, Locations: []locationView{}, HasAuth: m.Secret != ""}
 	sources := []string{""}
 	if m.Kind != "push" {
 		sources = append(sources, m.Sources...)
@@ -592,8 +603,10 @@ func (s *Server) monitorView(m store.Monitor, now time.Time) monitorView {
 func (s *Server) handleMonitorSave(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
 	var req struct {
 		store.Monitor
-		Delete      bool `json:"delete"`
-		RotateToken bool `json:"rotate_token"`
+		Delete      bool              `json:"delete"`
+		RotateToken bool              `json:"rotate_token"`
+		Auth        *probe.Credential `json:"auth"`
+		ClearAuth   bool              `json:"clear_auth"`
 	}
 	if !decode(w, r, &req) {
 		return
@@ -616,10 +629,36 @@ func (s *Server) handleMonitorSave(w http.ResponseWriter, r *http.Request, rc *r
 			return
 		}
 		m.PushHash = existing.PushHash
+		m.Secret = existing.Secret
+	}
+	if a := req.Auth; a != nil && a.Bearer == "" && a.Username == "" && a.Password == "" {
+		req.Auth = nil
+	}
+	if req.ClearAuth || m.Kind != "metrics" {
+		m.Secret = ""
+	}
+	// Stored credentials never follow a changed destination: an edit that
+	// moves the URL or locations must supply them again.
+	if m.Secret != "" && req.Auth == nil && existing != nil && (existing.Target != m.Target || strings.Join(existing.Sources, ",") != strings.Join(m.Sources, ",")) {
+		writeErr(w, 400, "re-enter the credentials when changing the URL or locations")
+		return
 	}
 	if err := s.validMonitor(&m); err != nil {
 		writeErr(w, 400, err.Error())
 		return
+	}
+	if err := s.validMonitorAuth(&m, req.Auth); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if req.Auth != nil && (req.Auth.Bearer != "" || req.Auth.Username != "" || req.Auth.Password != "") {
+		b, _ := json.Marshal(req.Auth)
+		sealed, err := s.seal(string(b), "monitor-auth")
+		if err != nil {
+			writeErr(w, 500, "cannot encrypt credentials")
+			return
+		}
+		m.Secret = sealed
 	}
 	if ms, _ := s.Store.Monitors(); m.ID == 0 && len(ms) >= 200 {
 		writeErr(w, 400, "at most 200 monitors")
@@ -650,9 +689,25 @@ func (s *Server) handleMonitorSave(w http.ResponseWriter, r *http.Request, rc *r
 // handleMonitorTest runs a check once without saving it, from the
 // controller and every chosen location.
 func (s *Server) handleMonitorTest(w http.ResponseWriter, r *http.Request, rc *reqCtx) {
-	var m store.Monitor
-	if !decode(w, r, &m) {
+	var req struct {
+		store.Monitor
+		Auth *probe.Credential `json:"auth"`
+	}
+	if !decode(w, r, &req) {
 		return
+	}
+	m := req.Monitor
+	m.Secret = ""
+	if err := s.validMonitorAuth(&m, req.Auth); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if req.Auth != nil {
+		b, _ := json.Marshal(req.Auth)
+		if m.Secret, _ = s.seal(string(b), "monitor-auth"); m.Secret == "" {
+			writeErr(w, 500, "cannot encrypt credentials")
+			return
+		}
 	}
 	if m.Kind == "push" {
 		writeErr(w, 400, "heartbeat monitors are tested by sending a heartbeat")
@@ -710,4 +765,29 @@ func monSignal(m store.Monitor, src string) signal {
 		sig.Nodes = append(sig.Nodes, d)
 	}
 	return sig
+}
+
+// validMonitorAuth checks credentials against the destination (probe
+// validation refuses credentials over plain http to a non-loopback host).
+func (s *Server) validMonitorAuth(m *store.Monitor, a *probe.Credential) error {
+	if a == nil || m.Kind != "metrics" {
+		return nil
+	}
+	sp := specOf(*m)
+	sp.Auth = a
+	return sp.Validate()
+}
+
+// boundMetrics keeps only selected, finite values (node output is untrusted).
+func boundMetrics(got map[string]float64, want []string) map[string]float64 {
+	if len(got) == 0 {
+		return nil
+	}
+	out := map[string]float64{}
+	for _, n := range want {
+		if v, ok := got[n]; ok && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			out[n] = v
+		}
+	}
+	return out
 }

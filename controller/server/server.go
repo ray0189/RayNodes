@@ -57,20 +57,22 @@ type Server struct {
 	emitHook   func(notify.Event) // tests only
 	pushEvents chan pushEvent
 	flow       *alertFlow
+	prom       promCache
+	sec        secState
 	corr       *correlator
 	series     *seriesCache
 	// alertGroupWait batches notifications arriving close together; 0 sends at once.
 	alertGroupWait time.Duration
-	cfg        Config
-	now        func() time.Time
-	log        *slog.Logger
-	Store      *store.Store
-	CA         *pki.CA
-	certs      *pki.ServerCertSource
-	pairing    *pairing.Manager
-	hub        *hub
-	agentTLS   *tls.Config
-	enrolTLS   *tls.Config
+	cfg            Config
+	now            func() time.Time
+	log            *slog.Logger
+	Store          *store.Store
+	CA             *pki.CA
+	certs          *pki.ServerCertSource
+	pairing        *pairing.Manager
+	hub            *hub
+	agentTLS       *tls.Config
+	enrolTLS       *tls.Config
 
 	loginLim, reauthLim, lookupLim, pairFailGlobal, enrolLim, connectLim, fwdLim *auth.Limiter
 
@@ -120,7 +122,7 @@ func New(cfg Config) (*Server, error) {
 		pushEvents: make(chan pushEvent, 256),
 		flow:       newAlertFlow(), corr: newCorrelator(), series: newSeriesCache(),
 		alertGroupWait: defaultGroupWait,
-		cfg:        cfg, now: n, log: cfg.Logger, Store: st, CA: ca,
+		cfg:            cfg, now: n, log: cfg.Logger, Store: st, CA: ca,
 		certs:          pki.NewServerCertSource(ca),
 		pairing:        pairing.NewManager(n),
 		hub:            newHub(),
@@ -149,6 +151,7 @@ func (s *Server) Start(ctx context.Context) {
 	go s.RunRollups(ctx, time.Minute)
 	go s.RunLogRetention(ctx, 10*time.Minute)
 	go s.RunCollectors(ctx)
+	go s.RunSecurity(ctx)
 	s.reloadTasks()
 	go func() { <-ctx.Done(); s.stopTasks() }()
 }
@@ -171,6 +174,7 @@ func (s *Server) RunMaintenance(ctx context.Context) {
 		_ = s.Store.PurgeMonitorResults(now.Add(-7 * 24 * time.Hour)) // daily rollups keep 400 days
 		_ = s.Store.PurgeMaintenance(now.Add(-30 * 24 * time.Hour))
 		_ = s.Store.PurgeIncidents(now.Add(-400 * 24 * time.Hour))
+		_ = s.Store.PurgeSecurityEvents(now.Add(-90 * 24 * time.Hour))
 		select {
 		case <-ctx.Done():
 			return
@@ -258,6 +262,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/alert-rules", s.authed("viewer", s.handleAlertRules))
 	mux.HandleFunc("POST /api/alert-rules", s.authed("admin", s.handleSaveAlertRule))
 	mux.HandleFunc("POST /api/alerts/{id}/ack", s.authed("operator", s.handleAlertAck))
+	mux.HandleFunc("GET /api/metrics/prometheus", s.handlePrometheus)
+	mux.HandleFunc("GET /api/metrics-export", s.authed("admin", s.handleScrapeStatus))
+	mux.HandleFunc("POST /api/metrics-export", s.authed("admin", s.handleScrapeToken))
+	mux.HandleFunc("GET /api/security/events", s.authed("viewer", s.handleSecurityEvents))
+	mux.HandleFunc("GET /api/dashboards", s.authed("viewer", s.handleDashboards))
+	mux.HandleFunc("POST /api/dashboards", s.authed("viewer", s.handleDashboardSave))
+	mux.HandleFunc("GET /api/servicemap", s.authed("viewer", s.handleServiceMap))
 	mux.HandleFunc("GET /api/incidents", s.authed("viewer", s.handleIncidents))
 	mux.HandleFunc("GET /api/forecasts", s.authed("viewer", s.handleForecasts))
 	mux.HandleFunc("GET /api/maintenance", s.authed("viewer", s.handleMaintenance))

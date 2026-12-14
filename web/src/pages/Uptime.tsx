@@ -3,17 +3,17 @@ import { api, type Node } from '../api'
 import { Empty, fmtTime, Modal, NodeSelectMulti, useAction, useMe, usePoll } from '../ui'
 
 type R = { ts: number; up: boolean; ms: number; detail: string; cert_days?: number; source?: string; loss?: number; jitter?: number }
-type Cfg = { json_path?: string; json_expect?: string; dns_type?: string; dns_server?: string; dns_expect?: string; count?: number; max_loss_pct?: number; db_kind?: string; grace_sec?: number; cron?: string; depends_on?: string }
+type Cfg = { json_path?: string; json_expect?: string; dns_type?: string; dns_server?: string; dns_expect?: string; count?: number; max_loss_pct?: number; db_kind?: string; metrics?: string[]; metric_rule?: string; grace_sec?: number; cron?: string; depends_on?: string }
 type Loc = { source: string; hostname: string; last: R | null; uptime_24h: number | null; avg_ms: number }
 type SLO = { target: number; uptime_30d: number | null; budget_left_pct: number | null; burn_1h: number | null; checks_30d: number }
 type M = { id: number; name: string; kind: string; target: string; interval_sec: number; timeout_sec: number; expect_status: number; keyword: string; enabled: boolean
   config: Cfg; sources: string[]; slo: number; public_name: string
-  up?: boolean | null; last?: R | null; uptime_24h?: number | null; uptime_7d?: number | null; avg_ms?: number; recent?: R[]; locations?: Loc[]; slo_status?: SLO; push_url?: string }
+  up?: boolean | null; last?: R | null; uptime_24h?: number | null; uptime_7d?: number | null; avg_ms?: number; recent?: R[]; locations?: Loc[]; slo_status?: SLO; push_url?: string; has_auth?: boolean; auth?: { bearer?: string; username?: string; password?: string }; clear_auth?: boolean }
 type Hop = { ttl: number; addr?: string; ms?: number }
 type SP = { id: number; slug: string; title: string; monitors: number[]; enabled: boolean }
 
 const KINDS: [string, string][] = [['http', 'HTTP(S): status code'], ['keyword', 'HTTP(S): page contains text'], ['json', 'HTTP(S): JSON value'], ['tcp', 'TCP port open'],
-  ['ping', 'Ping (loss, latency, jitter)'], ['dns', 'DNS record'], ['websocket', 'WebSocket handshake'], ['db', 'Database answers handshake'], ['push', 'Heartbeat (cron job, backup)']]
+  ['ping', 'Ping (loss, latency, jitter)'], ['dns', 'DNS record'], ['websocket', 'WebSocket handshake'], ['db', 'Database answers handshake'], ['metrics', 'App integration (Prometheus/OpenMetrics endpoint)'], ['push', 'Heartbeat (cron job, backup)']]
 const kindLabel = (k: string) => ({ http: '', keyword: 'keyword · ', json: 'json · ', tcp: 'tcp · ', ping: 'ping · ', dns: 'dns · ', websocket: 'ws · ', db: 'db · ', push: 'heartbeat' }[k] ?? '')
 const blank: M = { id: 0, name: '', kind: 'http', target: 'https://', interval_sec: 60, timeout_sec: 10, expect_status: 0, keyword: '', enabled: true, config: {}, sources: [], slo: 0, public_name: '' }
 const pct = (v?: number | null) => v == null ? '—' : `${v >= 99.995 ? '100' : v.toFixed(2)}%`
@@ -34,7 +34,7 @@ export function UptimePage() {
   const [ms, reload] = usePoll<M[]>('/api/monitors', 15000)
   const [edit, setEdit] = useState<M | null>(null), [test, setTest] = useState<R[] | null>(null), [pushURL, setPushURL] = useState<{ name: string; url: string } | null>(null)
   const [open, setOpen] = useState<number | null>(null), [trace, setTrace] = useState<{ from: string; target: string; hops: Hop[] | null } | null>(null)
-  const hostOf = (m: M) => { try { return ['http', 'keyword', 'json', 'websocket'].includes(m.kind) ? new URL(m.target).hostname.replace(/^\[|\]$/g, '') : ['tcp', 'db'].includes(m.kind) ? m.target.replace(/:\d+$/, '').replace(/^\[|\]$/g, '') : m.target } catch { return m.target } }
+  const hostOf = (m: M) => { try { return ['http', 'keyword', 'json', 'websocket', 'metrics'].includes(m.kind) ? new URL(m.target).hostname.replace(/^\[|\]$/g, '') : ['tcp', 'db'].includes(m.kind) ? m.target.replace(/:\d+$/, '').replace(/^\[|\]$/g, '') : m.target } catch { return m.target } }
   const runTrace = async (m: M, l: Loc) => {
     setTrace({ from: l.hostname, target: hostOf(m), hops: null })
     const r = await act(() => api<{ hops: Hop[]; target: string }>('POST', `/api/nodes/${l.source}/op`, { op: 'net.trace', args: { target: hostOf(m) } }))
@@ -92,7 +92,7 @@ export function UptimePage() {
     {edit && <Modal title={edit.id ? 'Edit monitor' : 'Add monitor'} onClose={() => setEdit(null)}>
       <div className="form-col">
         <label>Name <input value={edit.name} onChange={e => set({ name: e.target.value })} placeholder="Company website" /></label>
-        <label>Type <select value={edit.kind} onChange={e => { const k = e.target.value; set({ kind: k, target: ['http', 'keyword', 'json'].includes(k) && /^https?:/.test(edit.target) ? edit.target : k === 'websocket' ? 'wss://' : ['http', 'keyword', 'json'].includes(k) ? 'https://' : '', interval_sec: k === 'push' ? 3600 : edit.interval_sec || 60, config: k === 'db' ? { db_kind: 'postgres' } : k === 'dns' ? { dns_type: 'A' } : {} }) }}>
+        <label>Type <select value={edit.kind} onChange={e => { const k = e.target.value; set({ kind: k, target: ['http', 'keyword', 'json'].includes(k) && /^https?:/.test(edit.target) ? edit.target : k === 'websocket' ? 'wss://' : ['http', 'keyword', 'json'].includes(k) ? 'https://' : '', interval_sec: k === 'push' ? 3600 : edit.interval_sec || 60, config: k === 'metrics' ? { metrics: ['up'] } : k === 'db' ? { db_kind: 'postgres' } : k === 'dns' ? { dns_type: 'A' } : {} }) }}>
           {KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         {edit.kind !== 'push' && <label>{['tcp', 'db'].includes(edit.kind) ? 'Host:port' : ['ping'].includes(edit.kind) ? 'Host' : edit.kind === 'dns' ? 'Domain' : 'URL'} <input className="mono" value={edit.target} placeholder={placeholder[edit.kind]} onChange={e => set({ target: e.target.value.trim() })} /></label>}
         {edit.kind === 'keyword' && <label>Text that must appear <input value={edit.keyword} onChange={e => set({ keyword: e.target.value })} /></label>}
@@ -103,6 +103,14 @@ export function UptimePage() {
           <label>Resolver (blank = system) <input className="mono" placeholder="1.1.1.1" value={edit.config.dns_server ?? ''} onChange={e => setC({ dns_server: e.target.value })} /></label></div>}
         {edit.kind === 'ping' && <div className="row"><label>Packets <input type="number" value={edit.config.count ?? 5} onChange={e => setC({ count: +e.target.value })} /></label>
           <label>Down above loss (%) <input type="number" value={edit.config.max_loss_pct ?? 50} onChange={e => setC({ max_loss_pct: +e.target.value })} /></label></div>}
+        {edit.kind === 'metrics' && <>
+          <label>Metric names (comma separated, summed across labels)<input className="mono" value={(edit.config.metrics ?? []).join(',')} onChange={e => setC({ metrics: e.target.value.split(',').map(x => x.trim()).filter(Boolean) })} placeholder="nginx_connections_active, pg_up" /></label>
+          <label>Down when not (optional)<input className="mono" value={edit.config.metric_rule ?? ''} onChange={e => setC({ metric_rule: e.target.value })} placeholder="pg_up == 1" /></label>
+          <label>Bearer token {edit.has_auth && !edit.auth && <span className="muted small">(stored encrypted; leave blank to keep)</span>}<input type="password" autoComplete="off" value={edit.auth?.bearer ?? ''} onChange={e => set({ auth: { ...edit.auth, bearer: e.target.value } })} /></label>
+          <div className="row"><label>Or username<input autoComplete="off" value={edit.auth?.username ?? ''} onChange={e => set({ auth: { ...edit.auth, username: e.target.value } })} /></label>
+            <label>password<input type="password" autoComplete="new-password" value={edit.auth?.password ?? ''} onChange={e => set({ auth: { ...edit.auth, password: e.target.value } })} /></label></div>
+          {edit.has_auth && <label className="check"><input type="checkbox" checked={!!edit.clear_auth} onChange={e => set({ clear_auth: e.target.checked })} /> Remove stored credentials</label>}
+          <p className="muted small">Credentials are encrypted on the controller, sent only for each check, and only over https (or to a loopback address). Redirects are refused while credentials are attached.</p></>}
         {edit.kind === 'db' && <label>Database <select value={edit.config.db_kind ?? 'postgres'} onChange={e => setC({ db_kind: e.target.value })}><option value="postgres">PostgreSQL</option><option value="mysql">MySQL / MariaDB</option><option value="redis">Redis / Valkey</option></select>
           <span className="muted small">Checks that the server answers its protocol handshake. No credentials are sent or stored; it does not run queries.</span></label>}
         {['http', 'keyword', 'json'].includes(edit.kind) && <label>Expected status (0 = any 2xx/3xx) <input type="number" value={edit.expect_status} onChange={e => set({ expect_status: +e.target.value })} /></label>}

@@ -121,3 +121,5 @@ pre.wrap { white-space: pre-wrap; word-break: break-all; padding: 8px; border-ra
 .days .d:hover { opacity: .7 }
 @media (prefers-color-scheme: dark) { .days .d.up { background: #0aac23 } .days .d.part { background: #d28e05 } .days .d.down { background: #eb6263 } }
 .hyp { margin: 6px 0; } .hyp ul { margin: 4px 0 4px 18px; padding: 0; }
+.grid2{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px}
+.grow{flex:1}

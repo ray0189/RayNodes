@@ -122,7 +122,11 @@ func TestAlertingMaintenanceAckIncidents(t *testing.T) {
 
 	// Both devices went down within 2 minutes: one incident, grouped by timing only.
 	var incs []apiIncident
-	waitFor(t, 5*time.Second, "incident", func() bool { incs = nil; e.call("GET", "/api/incidents", nil, &incs); return len(incs) == 1 && len(incs[0].Data.Events) == 2 })
+	waitFor(t, 5*time.Second, "incident", func() bool {
+		incs = nil
+		e.call("GET", "/api/incidents", nil, &incs)
+		return len(incs) == 1 && len(incs[0].Data.Events) == 2
+	})
 	if incs[0].Data.Grouping != "temporal" || incs[0].Data.Note == "" {
 		t.Fatalf("incident: %+v", incs[0])
 	}

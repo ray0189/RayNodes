@@ -24,6 +24,9 @@ type MonitorConfig struct {
 	// that serves it). While that device is offline the monitor's
 	// notifications are held back and incidents link the two.
 	DependsOn string `json:"depends_on,omitempty"`
+	// metrics (app integration)
+	Metrics    []string `json:"metrics,omitempty"`
+	MetricRule string   `json:"metric_rule,omitempty"`
 }
 
 type Monitor struct {
@@ -42,25 +45,29 @@ type Monitor struct {
 	SLO        float64  `json:"slo"`         // target uptime percent over 30 days; 0 = none
 	PublicName string   `json:"public_name"` // name shown on status pages
 	PushHash   string   `json:"-"`
+	// Secret holds sealed integration credentials (AES-256-GCM); never
+	// returned by the API.
+	Secret string `json:"-"`
 }
 
 type MonitorResult struct {
-	TS       int64    `json:"ts"`
-	Up       bool     `json:"up"`
-	Ms       int64    `json:"ms"`
-	Detail   string   `json:"detail"`
-	CertDays *int     `json:"cert_days,omitempty"`
-	Source   string   `json:"source,omitempty"`
-	LossPct  *float64 `json:"loss,omitempty"`
-	JitterMs *float64 `json:"jitter,omitempty"`
+	TS       int64              `json:"ts"`
+	Up       bool               `json:"up"`
+	Ms       int64              `json:"ms"`
+	Detail   string             `json:"detail"`
+	CertDays *int               `json:"cert_days,omitempty"`
+	Source   string             `json:"source,omitempty"`
+	LossPct  *float64           `json:"loss,omitempty"`
+	JitterMs *float64           `json:"jitter,omitempty"`
+	Metrics  map[string]float64 `json:"metrics,omitempty"`
 }
 
-const monCols = `id,name,kind,target,interval_sec,timeout_sec,expect_status,keyword,enabled,config,sources,slo,public_name,push_hash`
+const monCols = `id,name,kind,target,interval_sec,timeout_sec,expect_status,keyword,enabled,config,sources,slo,public_name,push_hash,secret`
 
 func scanMonitor(sc interface{ Scan(...any) error }) (Monitor, error) {
 	var m Monitor
 	var cfg, src string
-	if err := sc.Scan(&m.ID, &m.Name, &m.Kind, &m.Target, &m.IntervalSec, &m.TimeoutSec, &m.ExpectStatus, &m.Keyword, &m.Enabled, &cfg, &src, &m.SLO, &m.PublicName, &m.PushHash); err != nil {
+	if err := sc.Scan(&m.ID, &m.Name, &m.Kind, &m.Target, &m.IntervalSec, &m.TimeoutSec, &m.ExpectStatus, &m.Keyword, &m.Enabled, &cfg, &src, &m.SLO, &m.PublicName, &m.PushHash, &m.Secret); err != nil {
 		return m, err
 	}
 	json.Unmarshal([]byte(cfg), &m.Config)
@@ -114,16 +121,16 @@ func (s *Store) SaveMonitor(m *Monitor) error {
 	cfg, _ := json.Marshal(m.Config)
 	src := strings.Join(m.Sources, ",")
 	if m.ID == 0 {
-		r, err := s.db.Exec(`INSERT INTO monitors(name,kind,target,interval_sec,timeout_sec,expect_status,keyword,enabled,config,sources,slo,public_name,push_hash,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-			m.Name, m.Kind, m.Target, m.IntervalSec, m.TimeoutSec, m.ExpectStatus, m.Keyword, m.Enabled, string(cfg), src, m.SLO, m.PublicName, m.PushHash, time.Now().Unix())
+		r, err := s.db.Exec(`INSERT INTO monitors(name,kind,target,interval_sec,timeout_sec,expect_status,keyword,enabled,config,sources,slo,public_name,push_hash,secret,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			m.Name, m.Kind, m.Target, m.IntervalSec, m.TimeoutSec, m.ExpectStatus, m.Keyword, m.Enabled, string(cfg), src, m.SLO, m.PublicName, m.PushHash, m.Secret, time.Now().Unix())
 		if err != nil {
 			return err
 		}
 		m.ID, _ = r.LastInsertId()
 		return nil
 	}
-	_, err := s.db.Exec(`UPDATE monitors SET name=?,kind=?,target=?,interval_sec=?,timeout_sec=?,expect_status=?,keyword=?,enabled=?,config=?,sources=?,slo=?,public_name=?,push_hash=? WHERE id=?`,
-		m.Name, m.Kind, m.Target, m.IntervalSec, m.TimeoutSec, m.ExpectStatus, m.Keyword, m.Enabled, string(cfg), src, m.SLO, m.PublicName, m.PushHash, m.ID)
+	_, err := s.db.Exec(`UPDATE monitors SET name=?,kind=?,target=?,interval_sec=?,timeout_sec=?,expect_status=?,keyword=?,enabled=?,config=?,sources=?,slo=?,public_name=?,push_hash=?,secret=? WHERE id=?`,
+		m.Name, m.Kind, m.Target, m.IntervalSec, m.TimeoutSec, m.ExpectStatus, m.Keyword, m.Enabled, string(cfg), src, m.SLO, m.PublicName, m.PushHash, m.Secret, m.ID)
 	return err
 }
 
@@ -143,8 +150,8 @@ func (s *Store) AddMonitorResult(id int64, r MonitorResult) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO monitor_results(monitor_id,ts,up,ms,detail,cert_days,source,loss,jitter) VALUES(?,?,?,?,?,?,?,?,?)`,
-		id, r.TS, r.Up, r.Ms, r.Detail, r.CertDays, r.Source, r.LossPct, r.JitterMs); err != nil {
+	if _, err := tx.Exec(`INSERT INTO monitor_results(monitor_id,ts,up,ms,detail,cert_days,source,loss,jitter,metrics) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		id, r.TS, r.Up, r.Ms, r.Detail, r.CertDays, r.Source, r.LossPct, r.JitterMs, metricsJSON(r.Metrics)); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -161,7 +168,7 @@ func (s *Store) AddMonitorResult(id int64, r MonitorResult) error {
 }
 
 func (s *Store) MonitorResults(id int64, since time.Time) ([]MonitorResult, error) {
-	rows, err := s.db.Query(`SELECT ts,up,ms,detail,cert_days,source,loss,jitter FROM monitor_results WHERE monitor_id=? AND ts>=? ORDER BY ts`, id, since.Unix())
+	rows, err := s.db.Query(`SELECT ts,up,ms,detail,cert_days,source,loss,jitter,metrics FROM monitor_results WHERE monitor_id=? AND ts>=? ORDER BY ts`, id, since.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +176,7 @@ func (s *Store) MonitorResults(id int64, since time.Time) ([]MonitorResult, erro
 	out := []MonitorResult{}
 	for rows.Next() {
 		var r MonitorResult
-		if err := rows.Scan(&r.TS, &r.Up, &r.Ms, &r.Detail, &r.CertDays, &r.Source, &r.LossPct, &r.JitterMs); err != nil {
+		if err := rows.Scan(&r.TS, &r.Up, &r.Ms, &r.Detail, &r.CertDays, &r.Source, &r.LossPct, &r.JitterMs, (*metricsCol)(&r.Metrics)); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -204,7 +211,7 @@ func (s *Store) MonitorStats(id int64, since time.Time) ([]SourceStat, error) {
 
 // MonitorRecent returns the newest n results from one location, oldest first.
 func (s *Store) MonitorRecent(id int64, source string, n int) ([]MonitorResult, error) {
-	rows, err := s.db.Query(`SELECT ts,up,ms,detail,cert_days,source,loss,jitter FROM monitor_results WHERE monitor_id=? AND source=? ORDER BY ts DESC LIMIT ?`, id, source, n)
+	rows, err := s.db.Query(`SELECT ts,up,ms,detail,cert_days,source,loss,jitter,metrics FROM monitor_results WHERE monitor_id=? AND source=? ORDER BY ts DESC LIMIT ?`, id, source, n)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +219,7 @@ func (s *Store) MonitorRecent(id int64, source string, n int) ([]MonitorResult, 
 	out := []MonitorResult{}
 	for rows.Next() {
 		var r MonitorResult
-		if err := rows.Scan(&r.TS, &r.Up, &r.Ms, &r.Detail, &r.CertDays, &r.Source, &r.LossPct, &r.JitterMs); err != nil {
+		if err := rows.Scan(&r.TS, &r.Up, &r.Ms, &r.Detail, &r.CertDays, &r.Source, &r.LossPct, &r.JitterMs, (*metricsCol)(&r.Metrics)); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -226,8 +233,8 @@ func (s *Store) MonitorRecent(id int64, source string, n int) ([]MonitorResult, 
 // LastMonitorResult returns the newest result (any source), or nil.
 func (s *Store) LastMonitorResult(id int64) (*MonitorResult, error) {
 	var r MonitorResult
-	err := s.db.QueryRow(`SELECT ts,up,ms,detail,cert_days,source,loss,jitter FROM monitor_results WHERE monitor_id=? ORDER BY ts DESC LIMIT 1`, id).
-		Scan(&r.TS, &r.Up, &r.Ms, &r.Detail, &r.CertDays, &r.Source, &r.LossPct, &r.JitterMs)
+	err := s.db.QueryRow(`SELECT ts,up,ms,detail,cert_days,source,loss,jitter,metrics FROM monitor_results WHERE monitor_id=? ORDER BY ts DESC LIMIT 1`, id).
+		Scan(&r.TS, &r.Up, &r.Ms, &r.Detail, &r.CertDays, &r.Source, &r.LossPct, &r.JitterMs, (*metricsCol)(&r.Metrics))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -323,4 +330,27 @@ func (s *Store) SaveStatusPage(p *StatusPage) error {
 func (s *Store) DeleteStatusPage(id int64) error {
 	_, err := s.db.Exec(`DELETE FROM status_pages WHERE id=?`, id)
 	return err
+}
+
+func metricsJSON(m map[string]float64) any {
+	if len(m) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+type metricsCol map[string]float64
+
+func (c *metricsCol) Scan(v any) error {
+	var b []byte
+	switch x := v.(type) {
+	case string:
+		b = []byte(x)
+	case []byte:
+		b = x
+	default:
+		return nil
+	}
+	return json.Unmarshal(b, (*map[string]float64)(c))
 }
