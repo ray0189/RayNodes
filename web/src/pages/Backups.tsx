@@ -3,7 +3,8 @@ import { api, type Node } from '../api'
 import { Empty, Modal, NodePicker, fmtBytes, fmtTime, useAction, useConfirm, useMe, usePoll } from '../ui'
 
 type Keep = { last?: number; daily?: number; weekly?: number; monthly?: number; yearly?: number }
-type Cfg = { paths: string[]; excludes?: string[]; keep: Keep; append_only: boolean; limit_upload_kib?: number; compression?: string; check_read_percent?: number }
+type Cfg = { paths: string[]; excludes?: string[]; keep: Keep; append_only: boolean; limit_upload_kib?: number; compression?: string; check_read_percent?: number; dumps?: Dump[] }
+type Dump = { engine: string; container: string; user?: string }
 type Plan = { id: number; name: string; node_id: string; repository: string; config: Cfg; schedule: string; enabled: boolean; created_by: string
   last_run_at: number | null; last_ok_at: number | null; last_status: string; last_snapshot: string; last_detail: string }
 type Snap = { id: string; short_id: string; time: string; hostname: string; paths: string[]; tags: string[]; summary?: { total_files_processed: number; total_bytes_processed: number; data_added: number } }
@@ -58,6 +59,7 @@ function Editor({ p, onClose, onSaved }: { p: Plan; onClose: () => void; onSaved
       <label>Repository password {p.id ? <span className="muted small">(leave blank to keep; required if the repository changes)</span> : ''}<input type="password" autoComplete="new-password" value={pw} onChange={e => setPw(e.target.value)} /></label>
       <label>Storage credentials, one NAME=value per line <span className="muted small">(e.g. AWS_ACCESS_KEY_ID, B2_ACCOUNT_KEY, RESTIC_REST_PASSWORD)</span><textarea className="mono" rows={3} value={env} autoComplete="off" onChange={e => setEnv(e.target.value)} /></label>
       <label>Paths to back up, one per line<textarea className="mono" rows={3} value={f.config.paths.join('\n')} onChange={e => setC({ paths: lines(e.target.value) })} /></label>
+      <label>Databases to dump first, one per line as <code>postgres container</code> or <code>mysql container</code> (runs inside the container with its own credentials; a failed dump fails the backup)<textarea className="mono" rows={2} value={(f.config.dumps ?? []).map(d => d.engine + ' ' + d.container + (d.user ? ' ' + d.user : '')).join('\n')} onChange={e => setC({ dumps: lines(e.target.value).map(l => { const [engine, container, user] = l.trim().split(/\s+/); return { engine, container: container ?? '', ...(user ? { user } : {}) } }) })} /></label>
       <label>Exclude patterns, one per line<textarea className="mono" rows={2} value={(f.config.excludes ?? []).join('\n')} onChange={e => setC({ excludes: lines(e.target.value) })} /></label>
       <label>Schedule (cron; empty = manual)<input className="mono" value={f.schedule} onChange={e => setF({ ...f, schedule: e.target.value })} /></label>
       <div className="row">{KEEP.map(([k, l]) => <label key={k}>Keep {l.toLowerCase()}<input type="number" min={0} style={{ width: 70 }} value={f.config.keep[k] ?? 0} onChange={e => setC({ keep: { ...f.config.keep, [k]: Number(e.target.value) || undefined } })} /></label>)}</div>

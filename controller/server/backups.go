@@ -174,7 +174,7 @@ func init() {
 			if err != nil {
 				return "", err
 			}
-			args := ops.BackupArgs{Repo: *rc, Paths: p.Config.Paths, Excludes: p.Config.Excludes, LimitUpKiB: p.Config.LimitUpKiB, Compression: p.Config.Compression, Tag: fmt.Sprintf("plan-%d", p.ID)}
+			args := ops.BackupArgs{Repo: *rc, Paths: p.Config.Paths, Excludes: p.Config.Excludes, LimitUpKiB: p.Config.LimitUpKiB, Compression: p.Config.Compression, Dumps: p.Config.Dumps, Tag: fmt.Sprintf("plan-%d", p.ID)}
 			conn, _, err := s.nodeOp(ctx, p.NodeID, "controller:backup", "backup.run", args, 2*time.Minute)
 			if err != nil {
 				if j.Attempts >= j.MaxAttempts || finalErr(err) {
@@ -387,7 +387,7 @@ func (s *Server) handleBackupPlanSave(w http.ResponseWriter, r *http.Request, rc
 		writeErr(w, 400, "put rest-server credentials in RESTIC_REST_USERNAME / RESTIC_REST_PASSWORD, not the URL")
 		return
 	}
-	ba := ops.BackupArgs{Repo: repo, Paths: p.Config.Paths, Excludes: p.Config.Excludes, LimitUpKiB: p.Config.LimitUpKiB, Compression: p.Config.Compression}
+	ba := ops.BackupArgs{Repo: repo, Paths: p.Config.Paths, Excludes: p.Config.Excludes, LimitUpKiB: p.Config.LimitUpKiB, Compression: p.Config.Compression, Dumps: p.Config.Dumps}
 	if err := ba.Validate(); err != nil {
 		writeErr(w, 400, err.Error())
 		return

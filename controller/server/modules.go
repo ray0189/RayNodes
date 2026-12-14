@@ -41,6 +41,8 @@ var moduleDefs = []moduleDef{
 	{"backups", "Backups", "Encrypted, deduplicated restic backups, verification and restores.", []string{"/api/backups"}, []string{"backup."}, false},
 	{"prometheus", "Prometheus export", "Token-protected metrics endpoint.", []string{"/api/metrics/prometheus", "/api/metrics-export"}, nil, false},
 	{"apps", "App catalogue", "Deploy curated, version-pinned apps as Compose projects.", []string{"/api/apps/"}, []string{"app."}, false},
+	{"virt", "Virtual machines", "Read-only view of libvirt virtual machines on your devices.", []string{"/api/vms"}, []string{"vm."}, false},
+	{"wireguard", "WireGuard", "Read-only view of WireGuard interfaces, peers and handshakes across devices.", []string{"/api/wireguard"}, []string{"wg."}, false},
 	{"storage", "Storage health", "RAID, ZFS and LVM status with alerts when something degrades.", []string{"/api/storage"}, []string{"storage."}, false},
 	{"vulns", "Vulnerability matching", "Matches installed packages against the OSV.dev database. Sends package names and versions (never hostnames or file contents) to api.osv.dev.", []string{"/api/vulns"}, []string{"pkg.inventory"}, true},
 	{"antivirus", "Antivirus (ClamAV)", "Scheduled and on-demand ClamAV scans on devices that allow them, with quarantine of detected files.", []string{"/api/av"}, []string{"av."}, true},

@@ -270,6 +270,7 @@ type BackupArgs struct {
 	LimitUpKiB  int        `json:"limit_upload_kib,omitempty"`
 	Compression string     `json:"compression,omitempty"` // auto | max | off
 	Tag         string     `json:"tag,omitempty"`
+	Dumps       []DBDump   `json:"dumps,omitempty"`
 }
 
 // Validate checks the arguments as the node will (the controller checks
@@ -308,6 +309,20 @@ func (a *BackupArgs) validate() error {
 	}
 	if a.Tag != "" && !tagRE.MatchString(a.Tag) {
 		return errors.New("invalid tag")
+	}
+	if len(a.Dumps) > 20 {
+		return errors.New("at most 20 database dumps")
+	}
+	seen := map[string]bool{}
+	for i := range a.Dumps {
+		if err := a.Dumps[i].Validate(); err != nil {
+			return err
+		}
+		k := a.Dumps[i].Container + "/" + a.Dumps[i].Engine
+		if seen[k] {
+			return errors.New("the same database is dumped twice")
+		}
+		seen[k] = true
 	}
 	return nil
 }
@@ -360,6 +375,9 @@ func backupRun(ctx context.Context, e *Executor, raw json.RawMessage) (any, func
 	if err := a.validate(); err != nil {
 		return nil, nil, err
 	}
+	if err := dumpsAllowed(e, &a); err != nil {
+		return nil, nil, err
+	}
 	return nil, func(conn net.Conn) error {
 		ctx, cancel := streamCtx(ctx, conn)
 		defer cancel()
@@ -375,6 +393,13 @@ func backupRun(ctx context.Context, e *Executor, raw json.RawMessage) (any, func
 
 func doBackup(ctx context.Context, a *BackupArgs, progress func(float64, string)) (*BackupResult, error) {
 	os.MkdirAll("/var/cache/raynodes-restic", 0o700)
+	if len(a.Dumps) > 0 {
+		dir, err := runDumps(ctx, a.Tag, a.Dumps, func(d string) { progress(0, d) })
+		if err != nil {
+			return nil, err
+		}
+		a.Paths = append(append([]string{}, a.Paths...), dir)
+	}
 	progress(0, "opening repository")
 	created, err := ensureRepo(ctx, &a.Repo)
 	if err != nil {

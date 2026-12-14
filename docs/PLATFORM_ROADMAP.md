@@ -18,9 +18,9 @@ missing.
 | 6 | Backup and DR | **Partial** (v0.8.0) | restic plans per device: schedules, retention, verification and prune, snapshot browsing, restores (including onto another device), append-only targets; controller backup/restore | restic/kopia/rclone driver, per-node repository credentials, append-only/immutable targets, schedules, retention, verify, restore, browse, replication; controller backup and restore without re-enrolling |
 | 7 | Storage, RAID, ZFS, LVM | **Partial** (v0.8.0) | disk.info, SMART, filesystem metrics; mdadm, ZFS pool and LVM status every 5 minutes with alerts on degraded, rebuilding, failed or nearly full thin pools | scrubs, then approved changes |
 | 8 | systemd | **Partial** (v0.8.0) | list, start/stop/restart, journal; unit details (restarts, exit status, memory, CPU, dependencies; never Environment=), 7-day failure and auto-restart history | dependency graph view, unit backups, restart-policy editing |
-| 9 | Databases | **Partial** | handshake checks, metrics integrations | per-engine status pages, slow-query views, dump/restore through backups |
-| 10 | Networking | **Partial** | interfaces, listeners, connections, forwards (authorised, destination-restricted), probes and traceroute from nodes | private overlay (WireGuard), firewall views |
-| 11 | Virtualisation | **Missing** | none | libvirt/Proxmox (read-only first), then lifecycle actions |
+| 9 | Databases | **Partial** (v0.9.0) | handshake checks, metrics integrations; PostgreSQL and MySQL/MariaDB dumps inside the container before each backup, checked for the completion marker | per-engine status pages, slow-query views, guided restore |
+| 10 | Networking | **Partial** (v0.9.0) | interfaces, listeners, connections, forwards (authorised, destination-restricted), probes and traceroute; read-only WireGuard view with links between devices and stale handshakes | managed overlay (key distribution), firewall views |
+| 11 | Virtualisation | **Partial** (v0.9.0) | read-only libvirt view (state, vCPUs, memory, disks, NICs) | Proxmox API, lifecycle actions with approval, consoles |
 | 12 | Antivirus and threat detection | **Partial** (v0.8.0) | file integrity monitoring, SSH login alerts; ClamAV module (opt-in, lowest CPU/I/O priority): scheduled and on-demand scans as jobs, alerts on detection | YARA rules, on-access scanning |
 | 13 | Quarantine and forensics | **Partial** (v0.8.0) | per-node revocation; file quarantine (re-confirmed by ClamAV on the device, root-only, SHA-256 recorded), release to the recorded path and delete with re-authentication | device network quarantine (lockdown except the controller), evidence collection |
 | 14 | Vulnerability management | **Partial** (v0.8.0) | package update lists; daily CVE matching against OSV.dev for Debian, Ubuntu and Alpine (opt-in): severity, fixed versions, new-finding alerts | RPM-based distributions, container image scanning, CIS-style checks |
@@ -29,7 +29,7 @@ missing.
 | 17 | Package updates | **Partial** (v0.8.0) | list, refresh, upgrade (reauth); scheduled rollouts in device order that stop at the first failure, optional reboot when required and wait for the device, per-device history | maintenance windows tied to alert silencing, rollback |
 | 18 | External integrations | **Partial** | notifications (several channels), Cloudflare, Prometheus export, metrics integrations with sealed credentials | webhooks in, more providers |
 | 19 | AI diagnostics | **Missing** | deterministic incident correlation (the required groundwork) | opt-in, read-only, evidence-citing assistant; actions only as proposals that a person approves |
-| 20 | Reporting and compliance | **Partial** | audit log, SLO reports | scheduled PDF/CSV reports, compliance checks, evidence export |
+| 20 | Reporting and compliance | **Partial** (v0.9.0) | audit log, SLO reports; fleet report (JSON/CSV, audited, formula-safe) | scheduled and PDF reports, compliance checks, evidence export |
 
 Cross-cutting:
 
@@ -189,3 +189,31 @@ Tested:
 - A rollout whose first device refuses package operations stopped there and never touched the second device.
 - On a real Ubuntu 24.04 container as root (opt-in with `RAYNODES_LIVE_APT=1`), a full upgrade changed 16 packages and reported the pending reboot. A second run upgraded nothing.
 - The reboot-and-wait path is not tested end to end.
+
+## Phase 6 results (v0.9.0): databases, WireGuard, virtual machines, reports
+
+### Database dumps in backups
+
+- A backup plan can list containers to dump first: `postgres <container> [role]` runs `pg_dumpall`, and `mysql <container>` runs `mariadb-dump` or `mysqldump`.
+- The dump runs inside the container with the container's own credentials, so no database password reaches the controller.
+- Output is gzipped to `/var/backups/raynodes-dumps/<plan>/` (mode 0700/0600) through a temporary file. That directory is added to the backup.
+- A dump that errors, or that lacks the tool's completion marker (a truncated dump), fails the backup and leaves no file.
+- Dumps run `docker exec`, which is root-equivalent, so the device also needs `allow_docker`.
+- Tested against real `postgres:16-alpine` and `mariadb:11` in Docker-in-Docker: rows written before the dump were found in it. A truncated dump, a failing tool, and a missing `allow_docker` were each refused.
+
+### WireGuard (module `wireguard`, read-only)
+
+- `wg show all dump` is parsed on the device. Private keys are dropped while parsing, and preshared keys become only "set or not".
+- The page shows each interface and its peers. Devices whose keys appear as each other's peers are linked, marked up, stale (endpoint set but no handshake in 3 minutes) or never.
+- Tested against a real kernel WireGuard interface (a container with `CAP_NET_ADMIN`). Managing keys or configuring the overlay is not done yet.
+
+### Virtual machines (module `virt`, read-only)
+
+- `virsh -r domstats` gives each VM's state, vCPUs, memory, disks and NICs, falling back to `dominfo` where a driver omits them.
+- Tested with real `virsh` against libvirt's built-in test driver. Not tested against KVM, which needs hardware virtualisation.
+
+### Fleet report
+
+- `GET /api/reports/fleet` (JSON, or `?format=csv`) has one row per device the user may monitor: online state, OS, agent, certificate expiry, vulnerability counts, last good backup, last update and pending reboot.
+- CSV cells starting with `= + - @` or a tab are prefixed with `'`, so spreadsheets don't run them as formulas.
+- Every export is audited.

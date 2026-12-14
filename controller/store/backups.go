@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"time"
+
+	"github.com/raynodes/raynodes/agent/ops"
 )
 
 type BackupKeep struct {
@@ -17,13 +19,14 @@ type BackupKeep struct {
 func (k BackupKeep) Any() bool { return k.Last+k.Daily+k.Weekly+k.Monthly+k.Yearly > 0 }
 
 type BackupConfig struct {
-	Paths       []string   `json:"paths"`
-	Excludes    []string   `json:"excludes,omitempty"`
-	Keep        BackupKeep `json:"keep"`
-	AppendOnly  bool       `json:"append_only"`
-	LimitUpKiB  int        `json:"limit_upload_kib,omitempty"`
-	Compression string     `json:"compression,omitempty"`
-	CheckPct    int        `json:"check_read_percent,omitempty"`
+	Paths       []string     `json:"paths"`
+	Excludes    []string     `json:"excludes,omitempty"`
+	Keep        BackupKeep   `json:"keep"`
+	AppendOnly  bool         `json:"append_only"`
+	LimitUpKiB  int          `json:"limit_upload_kib,omitempty"`
+	Compression string       `json:"compression,omitempty"`
+	CheckPct    int          `json:"check_read_percent,omitempty"`
+	Dumps       []ops.DBDump `json:"dumps,omitempty"`
 }
 
 type BackupPlan struct {

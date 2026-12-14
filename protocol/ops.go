@@ -46,6 +46,8 @@ var Ops = map[string]OpSpec{
 	"disk.info":            {Cap: CapMonitor},
 	"disk.smart":           {Cap: CapMonitor},
 	"storage.status":       {Cap: CapMonitor},
+	"wg.status":            {Cap: CapMonitor},
+	"vm.list":              {Cap: CapMonitor},
 	"net.info":             {Cap: CapMonitor},
 	"proc.list":            {Cap: CapMonitor},
 	"pkg.updates":          {Cap: CapMonitor},

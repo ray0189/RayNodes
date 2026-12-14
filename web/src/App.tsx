@@ -13,6 +13,9 @@ import { BackupsPage } from './pages/Backups'
 import { AntivirusPage, VulnsPage } from './pages/Threats'
 import { UpdatesPage } from './pages/Updates'
 import { AppsPage } from './pages/Apps'
+import { WireGuardPage } from './pages/WireGuard'
+import { VMsPage } from './pages/VMs'
+import { ReportsPage } from './pages/Reports'
 import { StoragePage } from './pages/Storage'
 import { AutomationPage } from './pages/Automation'
 import { AlertsPage } from './pages/Alerts'
@@ -22,7 +25,7 @@ import { SecurityPage } from './pages/Security'
 import { SettingsPage } from './pages/Settings'
 import { StatusPublic } from './pages/StatusPublic'
 
-const NAV = [['overview', 'Overview'], ['dashboards', 'Dashboards'], ['devices', 'Devices'], ['terminal', 'Terminal'], ['docker', 'Docker'], ['apps', 'Apps'], ['files', 'Files'], ['services', 'Services'], ['networking', 'Networking'], ['automation', 'Automation'], ['uptime', 'Uptime'], ['logs', 'Logs'], ['backups', 'Backups'], ['packages', 'Updates'], ['storage', 'Storage'], ['vulns', 'Vulnerabilities'], ['antivirus', 'Antivirus'], ['alerts', 'Alerts'], ['jobs', 'Jobs'], ['security', 'Security'], ['settings', 'Settings']] as const
+const NAV = [['overview', 'Overview'], ['dashboards', 'Dashboards'], ['devices', 'Devices'], ['terminal', 'Terminal'], ['docker', 'Docker'], ['apps', 'Apps'], ['files', 'Files'], ['services', 'Services'], ['networking', 'Networking'], ['automation', 'Automation'], ['uptime', 'Uptime'], ['logs', 'Logs'], ['backups', 'Backups'], ['packages', 'Updates'], ['storage', 'Storage'], ['wireguard', 'WireGuard'], ['virt', 'VMs'], ['reports', 'Reports'], ['vulns', 'Vulnerabilities'], ['antivirus', 'Antivirus'], ['alerts', 'Alerts'], ['jobs', 'Jobs'], ['security', 'Security'], ['settings', 'Settings']] as const
 type Page = (typeof NAV)[number][0]
 
 export default function App() {
@@ -51,7 +54,7 @@ function ConsoleApp() {
       </aside>
       <main><PageBoundary key={page}>{{
         overview: <OverviewPage go={p => setPage(p as Page)} />, devices: <DevicesPage />, terminal: <TerminalPage />, docker: <DockerPage />, files: <FilesPage />,
-        services: <ServicesPage />, dashboards: <DashboardsPage />, networking: <NetworkingPage />, automation: <AutomationPage />, uptime: <UptimePage />, logs: <LogsPage />, alerts: <AlertsPage />, jobs: <><h2>Jobs</h2><JobsPanel /></>, backups: <BackupsPage />, apps: <AppsPage />, packages: <UpdatesPage />, storage: <StoragePage />, vulns: <VulnsPage />, antivirus: <AntivirusPage />, security: <SecurityPage refreshMe={refreshMe} />, settings: <SettingsPage />,
+        services: <ServicesPage />, dashboards: <DashboardsPage />, networking: <NetworkingPage />, automation: <AutomationPage />, uptime: <UptimePage />, logs: <LogsPage />, alerts: <AlertsPage />, jobs: <><h2>Jobs</h2><JobsPanel /></>, backups: <BackupsPage />, apps: <AppsPage />, wireguard: <WireGuardPage />, virt: <VMsPage />, reports: <ReportsPage />, packages: <UpdatesPage />, storage: <StoragePage />, vulns: <VulnsPage />, antivirus: <AntivirusPage />, security: <SecurityPage refreshMe={refreshMe} />, settings: <SettingsPage />,
       }[page]}</PageBoundary></main>
     </div>
   </ConfirmProvider></ToastProvider></MeCtx.Provider>
