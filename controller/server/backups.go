@@ -123,7 +123,7 @@ func readFrames(ctx context.Context, conn interface {
 	defer stop()
 	defer conn.Close()
 	sc := bufio.NewScanner(conn)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	sc.Buffer(make([]byte, 64<<10), 8<<20)
 	conn.SetReadDeadline(time.Now().Add(idle))
 	for sc.Scan() {
 		conn.SetReadDeadline(time.Now().Add(idle))
@@ -177,14 +177,14 @@ func init() {
 			args := ops.BackupArgs{Repo: *rc, Paths: p.Config.Paths, Excludes: p.Config.Excludes, LimitUpKiB: p.Config.LimitUpKiB, Compression: p.Config.Compression, Tag: fmt.Sprintf("plan-%d", p.ID)}
 			conn, _, err := s.nodeOp(ctx, p.NodeID, "controller:backup", "backup.run", args, 2*time.Minute)
 			if err != nil {
-				if j.Attempts >= j.MaxAttempts {
+				if j.Attempts >= j.MaxAttempts || finalErr(err) {
 					s.backupFailed(p, err.Error())
 				}
 				return "", err
 			}
 			raw, err := readFrames(ctx, conn, 30*time.Minute, report)
 			if err != nil {
-				if j.Attempts >= j.MaxAttempts || ctx.Err() != nil {
+				if j.Attempts >= j.MaxAttempts || ctx.Err() != nil || finalErr(err) {
 					s.backupFailed(p, err.Error())
 				}
 				return "", err

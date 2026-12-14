@@ -21,9 +21,9 @@ missing.
 | 9 | Databases | **Partial** | handshake checks, metrics integrations | per-engine status pages, slow-query views, dump/restore through backups |
 | 10 | Networking | **Partial** | interfaces, listeners, connections, forwards (authorised, destination-restricted), probes and traceroute from nodes | private overlay (WireGuard), firewall views |
 | 11 | Virtualisation | **Missing** | none | libvirt/Proxmox (read-only first), then lifecycle actions |
-| 12 | Antivirus and threat detection | **Partial** | file integrity monitoring, SSH login alerts | ClamAV module (opt-in, resource limited), YARA rules, scheduled and on-demand scans |
-| 13 | Quarantine and forensics | **Missing** | per-node revocation | quarantine mode enforced on the agent (network lockdown except the controller), evidence collection, release with approval |
-| 14 | Vulnerability management | **Missing** | package update lists | CVE matching against installed packages (OSV/distro feeds), CIS-style checks |
+| 12 | Antivirus and threat detection | **Partial** (v0.8.0) | file integrity monitoring, SSH login alerts; ClamAV module (opt-in, lowest CPU/I/O priority): scheduled and on-demand scans as jobs, alerts on detection | YARA rules, on-access scanning |
+| 13 | Quarantine and forensics | **Partial** (v0.8.0) | per-node revocation; file quarantine (re-confirmed by ClamAV on the device, root-only, SHA-256 recorded), release to the recorded path and delete with re-authentication | device network quarantine (lockdown except the controller), evidence collection |
+| 14 | Vulnerability management | **Partial** (v0.8.0) | package update lists; daily CVE matching against OSV.dev for Debian, Ubuntu and Alpine (opt-in): severity, fixed versions, new-finding alerts | RPM-based distributions, container image scanning, CIS-style checks |
 | 15 | Automation | **Partial** | scheduled commands on chosen nodes with audit | the shared job engine (below), runbooks, approvals |
 | 16 | Uptime | **Done** | HTTP/keyword/JSON/TCP/DNS/ping/WebSocket/DB/heartbeat/metrics checks from controller and nodes, SLOs, status pages | none |
 | 17 | Package updates | **Partial** | list, refresh, upgrade (reauth) | schedules, staged rollouts, reboot coordination, history |
@@ -102,3 +102,45 @@ Known limits:
 - Renaming between two different file roots is refused; copy instead.
 - Folder copy, sync, archives, previews, diff, duplicate finding and storage analysis are not built yet.
 - Interruption test: the destination device disconnected mid-copy of 40 MiB. The job retried after it reconnected and reported "resumed after 24.0 MiB". The result was byte-identical, with no partial file left behind.
+
+## Phase 4 results (v0.8.0): vulnerabilities, antivirus, quarantine
+
+Opt-in modules: a module can now start switched off. Vulnerability matching and antivirus are both opt-in. The first sends package data to an outside service, and the second loads about 1 GB of signatures on each device it scans.
+
+### Vulnerability matching (module `vulns`)
+
+How it works:
+- The device reads its package database directly (`/var/lib/dpkg/status` or `/lib/apk/db/installed`) and runs no commands.
+- The controller validates every name and version, since device data is untrusted.
+- It queries OSV.dev once per source package, with only names, versions and the release (for example `Ubuntu:24.04:LTS`). Records are cached for a day.
+- Severity is the distribution's own rating where one exists (Ubuntu priority), otherwise a CVSS 3.x base score computed with the formula in the FIRST specification. The scores match the specification's worked examples.
+- High and critical findings that are new since the last scan raise a security notification.
+
+Tests:
+- An integration test with a fake OSV checks matching, fixed versions, binaries grouped under their source package, and the "new findings" count.
+- The same test checks what leaves the controller: a malformed package name containing a shell command is never sent, and nothing identifies the device.
+- A live run against the real OSV.dev, using the real package database of an Ubuntu 24.04 container, found 168 packages and 98 advisories (1 high, 85 medium, 8 low, 4 unrated), 14 of them with a fixed version. This test runs only with `RAYNODES_LIVE_OSV=1`, so CI never calls outside services.
+
+### Antivirus (module `antivirus`)
+
+Scanning:
+- Runs `clamscan` on devices whose policy sets `allow_antivirus`, under `nice -n 19` and `ionice -c3`.
+- Stays on one filesystem, never follows symbolic links, skips `/proc`, `/sys`, `/dev`, `/run` and the quarantine, and caps file and scan sizes.
+- Scans run as jobs, on a schedule or on demand. A detection raises a critical security notification.
+
+Quarantine:
+- The device first checks the file with ClamAV again; a file it doesn't detect is refused.
+- The file is renamed aside within its directory without following symbolic links, then copied to `/var/lib/raynodes/quarantine` with mode 0000. Its SHA-256, original path, mode and owner are recorded on the device.
+- Release restores only to the recorded path, refuses if anything exists there, and checks the SHA-256.
+- Quarantine can be automatic (set per device by an administrator), or done manually by a re-authenticated administrator. Release and delete always need re-authentication.
+
+Tests: real ClamAV 1.5.5 on Ubuntu 24.04, running as root, with the EICAR test file and a one-line custom signature database. They covered:
+- Detection, automatic quarantine through the controller, the quarantine list, and release (which needs re-authentication) with owner and mode restored.
+- Refusals: a clean file, a symbolic link pointing at a detected file, release onto an existing file, and an invalid quarantine id.
+- A device without `allow_antivirus`, whose refused scan is recorded as failed at once.
+
+Fixed along the way: a job refused by device policy failed straight away, but backups and scans didn't record the failure, because their "last attempt" check didn't know about permanent refusals. Both now use one shared check.
+
+Also fixed: running the full test suite as root, for the first time, found that commands run as a user without a home directory (such as `nobody`) failed with a misleading `fork/exec /bin/sh: no such file or directory`. They now start in `/`. The suite passes in three setups: as root with the `raynodes` service account, as root without it, and as an unprivileged user.
+
+Known limits: rpm-based distributions aren't matched yet. Network quarantine of a whole device and forensic evidence collection aren't built yet. Signatures must be kept current on the device with `freshclam`.

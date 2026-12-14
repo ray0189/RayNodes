@@ -21,9 +21,12 @@ const (
 	// CapBackup allows backups (read as root) and restores into the node
 	// policy's restore_roots. Granted only by the node policy.
 	CapBackup = "backup"
+	// CapAntivirus allows ClamAV scans (read as root) and quarantine of
+	// files ClamAV detects.
+	CapAntivirus = "antivirus"
 )
 
-var AllCaps = []string{CapMonitor, CapTerminal, CapDocker, CapFiles, CapPackages, CapNetwork, CapAdmin, CapLogs, CapProbe, CapBackup}
+var AllCaps = []string{CapMonitor, CapTerminal, CapDocker, CapFiles, CapPackages, CapNetwork, CapAdmin, CapLogs, CapProbe, CapBackup, CapAntivirus}
 
 const StreamOp = "op"
 
@@ -45,6 +48,7 @@ var Ops = map[string]OpSpec{
 	"net.info":             {Cap: CapMonitor},
 	"proc.list":            {Cap: CapMonitor},
 	"pkg.updates":          {Cap: CapMonitor},
+	"pkg.inventory":        {Cap: CapMonitor},
 	"proc.kill":            {Cap: CapAdmin, Dangerous: true},
 	"svc.list":             {Cap: CapAdmin},
 	"svc.action":           {Cap: CapAdmin},
@@ -83,6 +87,12 @@ var Ops = map[string]OpSpec{
 	"backup.restore":       {Cap: CapBackup, Dangerous: true, Stream: true},
 	"backup.check":         {Cap: CapBackup, Stream: true},
 	"backup.forget":        {Cap: CapBackup, Dangerous: true},
+	"av.status":            {Cap: CapAntivirus},
+	"av.scan":              {Cap: CapAntivirus, Stream: true},
+	"av.list":              {Cap: CapAntivirus},
+	"av.quarantine":        {Cap: CapAntivirus, Dangerous: true},
+	"av.release":           {Cap: CapAntivirus, Dangerous: true},
+	"av.delete":            {Cap: CapAntivirus, Dangerous: true},
 	"sec.logins":           {Cap: CapMonitor},
 	"net.probe":            {Cap: CapProbe},
 	"net.trace":            {Cap: CapProbe},

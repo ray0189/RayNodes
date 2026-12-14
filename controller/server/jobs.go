@@ -46,6 +46,21 @@ type errPermanent struct{ error }
 
 func permanent(err error) error { return errPermanent{err} }
 
+// finalErr reports errors a retry cannot change: permanent ones and
+// refusals by node policy or permissions.
+func finalErr(err error) bool {
+	var p errPermanent
+	if errors.As(err, &p) {
+		return true
+	}
+	for _, r := range []string{"disabled by node policy", "outside the file roots", "insufficient permissions", "symbolic link race"} {
+		if strings.Contains(err.Error(), r) {
+			return true
+		}
+	}
+	return false
+}
+
 type jobEngine struct {
 	mu      sync.Mutex
 	cancels map[int64]context.CancelFunc
@@ -152,13 +167,7 @@ func (s *Server) runJob(parent context.Context, j store.Job) {
 		err = fmt.Errorf("timed out after %s", time.Duration(j.TimeoutSec)*time.Second)
 	}
 	msg := clip(redact.String(err.Error()), 300)
-	var p errPermanent
-	// Refusals that a retry cannot change fail at once.
-	refused := false
-	for _, r := range []string{"disabled by node policy", "outside the file roots", "insufficient permissions", "symbolic link race"} {
-		refused = refused || strings.Contains(err.Error(), r)
-	}
-	if !errors.As(err, &p) && !refused && j.Attempts < j.MaxAttempts {
+	if !finalErr(err) && j.Attempts < j.MaxAttempts {
 		base := s.cfg.JobRetryBase
 		if base <= 0 {
 			base = 15 * time.Second

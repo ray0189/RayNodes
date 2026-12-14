@@ -46,6 +46,9 @@ type Policy struct {
 	// write into; empty disables restores.
 	AllowBackup  bool     `json:"allow_backup,omitempty"`
 	RestoreRoots []string `json:"restore_roots,omitempty"`
+	// AllowAntivirus lets the controller run ClamAV scans (as root,
+	// read-only) and quarantine files ClamAV detects.
+	AllowAntivirus bool `json:"allow_antivirus,omitempty"`
 }
 
 func (p Policy) Allows(cap string) bool {
@@ -70,6 +73,8 @@ func (p Policy) Allows(cap string) bool {
 		return len(p.ProbeAllow) > 0
 	case protocol.CapBackup:
 		return p.AllowBackup
+	case protocol.CapAntivirus:
+		return p.AllowAntivirus
 	}
 	return false
 }

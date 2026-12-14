@@ -127,3 +127,4 @@ pre.wrap { white-space: pre-wrap; word-break: break-all; padding: 8px; border-ra
 .pane{min-width:0;border:1px solid var(--line,#3334);border-radius:8px;padding:8px}
 .pane-actions{display:flex;flex-direction:column;gap:6px;padding-top:40px}
 @media (max-width:1100px){.panes{grid-template-columns:1fr}.pane-actions{flex-direction:row;padding-top:0}}
+.sev-critical{color:#c62828;font-weight:600}.sev-high{color:#d84315;font-weight:600}.sev-medium{color:#a66b00}.sev-low,.sev-unknown{color:var(--muted,#888)}

@@ -44,7 +44,9 @@ type Config struct {
 	LegacyMetricsOnly bool
 	// JobRetryBase is the first retry delay of failed jobs (default 15 s;
 	// doubles with each attempt).
-	JobRetryBase     time.Duration
+	JobRetryBase time.Duration
+	// OSVURL overrides https://api.osv.dev (tests, mirrors).
+	OSVURL           string
 	PublicOrigin     string // e.g. https://management.example.com (required for state-changing requests)
 	AgentURL         string // public URL agents dial, e.g. https://nodes.example.com (optional; else settings)
 	MetricsRetention time.Duration
@@ -65,6 +67,7 @@ type Server struct {
 	modules    moduleState
 	jobs       jobEngine
 	bsched     backupSched
+	avsched    avSched
 	corr       *correlator
 	series     *seriesCache
 	// alertGroupWait batches notifications arriving close together; 0 sends at once.
@@ -159,8 +162,10 @@ func (s *Server) Start(ctx context.Context) {
 	go s.RunCollectors(ctx)
 	go s.RunSecurity(ctx)
 	go s.RunJobs(ctx)
+	go s.RunVulns(ctx)
 	s.reloadTasks()
 	s.reloadBackupSchedule()
+	s.reloadAVSchedule()
 	go func() { <-ctx.Done(); s.stopTasks() }()
 }
 
@@ -300,6 +305,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/files/upload", s.authed("viewer", s.handleUploadStatus))
 	mux.HandleFunc("PUT /api/files/upload", s.authed("viewer", s.handleUploadChunk))
 	mux.HandleFunc("POST /api/files/upload", s.authed("viewer", s.handleUploadCommit))
+	mux.HandleFunc("GET /api/vulns", s.authed("viewer", s.handleVulns))
+	mux.HandleFunc("POST /api/vulns/scan", s.authed("operator", s.handleVulnScan))
+	mux.HandleFunc("GET /api/av", s.authed("viewer", s.handleAV))
+	mux.HandleFunc("POST /api/av/policies", s.authed("admin", s.handleAVPolicy))
+	mux.HandleFunc("POST /api/av/scan", s.authed("operator", s.handleAVScan))
+	mux.HandleFunc("GET /api/av/quarantine", s.authed("viewer", s.handleAVQuarantineList))
+	mux.HandleFunc("POST /api/av/action", s.authed("admin", s.handleAVAction))
 	mux.HandleFunc("GET /api/jobs", s.authed("viewer", s.handleJobs))
 	mux.HandleFunc("POST /api/jobs", s.authed("operator", s.handleJobStart))
 	mux.HandleFunc("POST /api/jobs/{jid}/cancel", s.authed("viewer", s.handleJobCancel))

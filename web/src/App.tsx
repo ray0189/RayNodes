@@ -10,6 +10,7 @@ import { NetworkingPage } from './pages/Networking'
 import { DashboardsPage } from './pages/Dashboards'
 import { JobsPanel } from './pages/Jobs'
 import { BackupsPage } from './pages/Backups'
+import { AntivirusPage, VulnsPage } from './pages/Threats'
 import { AutomationPage } from './pages/Automation'
 import { AlertsPage } from './pages/Alerts'
 import { UptimePage } from './pages/Uptime'
@@ -18,7 +19,7 @@ import { SecurityPage } from './pages/Security'
 import { SettingsPage } from './pages/Settings'
 import { StatusPublic } from './pages/StatusPublic'
 
-const NAV = [['overview', 'Overview'], ['dashboards', 'Dashboards'], ['devices', 'Devices'], ['terminal', 'Terminal'], ['docker', 'Docker'], ['files', 'Files'], ['services', 'Services'], ['networking', 'Networking'], ['automation', 'Automation'], ['uptime', 'Uptime'], ['logs', 'Logs'], ['backups', 'Backups'], ['alerts', 'Alerts'], ['jobs', 'Jobs'], ['security', 'Security'], ['settings', 'Settings']] as const
+const NAV = [['overview', 'Overview'], ['dashboards', 'Dashboards'], ['devices', 'Devices'], ['terminal', 'Terminal'], ['docker', 'Docker'], ['files', 'Files'], ['services', 'Services'], ['networking', 'Networking'], ['automation', 'Automation'], ['uptime', 'Uptime'], ['logs', 'Logs'], ['backups', 'Backups'], ['vulns', 'Vulnerabilities'], ['antivirus', 'Antivirus'], ['alerts', 'Alerts'], ['jobs', 'Jobs'], ['security', 'Security'], ['settings', 'Settings']] as const
 type Page = (typeof NAV)[number][0]
 
 export default function App() {
@@ -47,7 +48,7 @@ function ConsoleApp() {
       </aside>
       <main><PageBoundary key={page}>{{
         overview: <OverviewPage go={p => setPage(p as Page)} />, devices: <DevicesPage />, terminal: <TerminalPage />, docker: <DockerPage />, files: <FilesPage />,
-        services: <ServicesPage />, dashboards: <DashboardsPage />, networking: <NetworkingPage />, automation: <AutomationPage />, uptime: <UptimePage />, logs: <LogsPage />, alerts: <AlertsPage />, jobs: <><h2>Jobs</h2><JobsPanel /></>, backups: <BackupsPage />, security: <SecurityPage refreshMe={refreshMe} />, settings: <SettingsPage />,
+        services: <ServicesPage />, dashboards: <DashboardsPage />, networking: <NetworkingPage />, automation: <AutomationPage />, uptime: <UptimePage />, logs: <LogsPage />, alerts: <AlertsPage />, jobs: <><h2>Jobs</h2><JobsPanel /></>, backups: <BackupsPage />, vulns: <VulnsPage />, antivirus: <AntivirusPage />, security: <SecurityPage refreshMe={refreshMe} />, settings: <SettingsPage />,
       }[page]}</PageBoundary></main>
     </div>
   </ConfirmProvider></ToastProvider></MeCtx.Provider>

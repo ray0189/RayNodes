@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -224,6 +225,12 @@ func TestPerNodePermissions(t *testing.T) {
 }
 
 func TestHelperEnforcesItsOwnPolicy(t *testing.T) {
+	// As root the helper needs its service account; as another user it
+	// (correctly) rejects any agent that isn't that account.
+	_, err := user.Lookup("raynodes")
+	if (os.Geteuid() == 0) != (err == nil) {
+		t.Skip("needs root with a raynodes user, or a non-root user without one")
+	}
 	e := newEnv(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -232,7 +239,7 @@ func TestHelperEnforcesItsOwnPolicy(t *testing.T) {
 	sock := filepath.Join(dir, "h.sock")
 	cfgPath := filepath.Join(dir, "agent.json")
 	// The helper's (root-owned) policy allows terminal but NOT files.
-	hc := &agentcore.Config{HelperSocket: sock, Policy: ops.Policy{AllowTerminal: true}}
+	hc := &agentcore.Config{HelperSocket: sock, Policy: ops.Policy{AllowTerminal: true, TerminalUser: "nobody"}}
 	b, _ := json.Marshal(hc)
 	os.WriteFile(cfgPath, b, 0o644)
 	go agentcore.RunHelper(ctx, cfgPath, hc)

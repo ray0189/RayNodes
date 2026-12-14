@@ -291,6 +291,52 @@ var migrations = []string{
 		last_status TEXT NOT NULL DEFAULT '',
 		last_snapshot TEXT NOT NULL DEFAULT '',
 		last_detail TEXT NOT NULL DEFAULT '');`,
+	// 13: vulnerability matching
+	`CREATE TABLE vuln_scans(
+		node_id TEXT PRIMARY KEY,
+		at INTEGER NOT NULL,
+		ecosystem TEXT NOT NULL,
+		packages INTEGER NOT NULL,
+		findings INTEGER NOT NULL,
+		status TEXT NOT NULL,
+		detail TEXT NOT NULL DEFAULT '');
+	CREATE TABLE vuln_findings(
+		node_id TEXT NOT NULL,
+		source TEXT NOT NULL,
+		version TEXT NOT NULL,
+		vuln_id TEXT NOT NULL,
+		cves TEXT NOT NULL,
+		severity TEXT NOT NULL,
+		score REAL NOT NULL,
+		fixed TEXT NOT NULL,
+		summary TEXT NOT NULL,
+		pkgs TEXT NOT NULL,
+		first_seen INTEGER NOT NULL,
+		last_seen INTEGER NOT NULL,
+		PRIMARY KEY(node_id, source, vuln_id));
+	CREATE TABLE osv_cache(
+		id TEXT PRIMARY KEY,
+		data TEXT NOT NULL,
+		fetched_at INTEGER NOT NULL);`,
+	// 14: antivirus
+	`CREATE TABLE av_policies(
+		node_id TEXT PRIMARY KEY,
+		paths TEXT NOT NULL,
+		schedule TEXT NOT NULL DEFAULT '',
+		max_file_mib INTEGER NOT NULL DEFAULT 100,
+		auto_quarantine INTEGER NOT NULL DEFAULT 0,
+		updated_by TEXT NOT NULL,
+		updated_at INTEGER NOT NULL);
+	CREATE TABLE av_scans(
+		id INTEGER PRIMARY KEY,
+		node_id TEXT NOT NULL,
+		at INTEGER NOT NULL,
+		paths TEXT NOT NULL,
+		status TEXT NOT NULL,
+		detections TEXT NOT NULL,
+		detail TEXT NOT NULL,
+		seconds INTEGER NOT NULL);
+	CREATE INDEX av_scans_node ON av_scans(node_id, at);`,
 }
 
 func Open(path string) (*Store, error) {

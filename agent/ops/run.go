@@ -77,6 +77,10 @@ func (e *Executor) asUser(cmd *exec.Cmd) error {
 		}
 		cmd.Env = append(baseEnv(), "HOME="+home, "SHELL="+shell, "TERM=xterm-256color")
 	}
+	// A user without a home directory (nobody, service accounts) starts in /.
+	if fi, err := os.Stat(home); home == "" || err != nil || !fi.IsDir() {
+		home = "/"
+	}
 	cmd.Dir = home
 	if cmd.Path == "" || cmd.Path == "SHELL" {
 		cmd.Path = shell
