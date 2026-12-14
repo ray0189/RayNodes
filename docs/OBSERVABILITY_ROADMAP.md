@@ -27,12 +27,12 @@ independently in Go and TypeScript. No source code is copied from them.
 | 14 | Status pages and SLOs | Done in C | n/a | Opt-in public status page (no internal details shown), SLOs with error budgets | C |
 | 15 | Backup and job heartbeats | Done in C | Scheduled-task history | Healthchecks-style ping URLs with grace periods | C |
 | 16 | Alert grouping, deduplication, inhibition, escalation, maintenance | **Done (v0.7.0)**: maintenance windows, dependency inhibition, 20 s grouping, acknowledgement and escalation | One open alert per rule and node; resolve notifications | Grouping, inhibition (a node is offline, so its other alerts are suppressed), escalation, maintenance windows | D |
-| 17 | Prometheus / OpenTelemetry | Missing | n/a | Authenticated `/metrics` export; optional OTLP ingest | E |
-| 18 | eBPF APM and dependency discovery | Missing | n/a | Opt-in privileged collector; connection-level service map | E |
-| 19 | Security monitoring, vulnerabilities, FIM | Partial | Audit log, package security-update counts, notifications on security changes | File integrity monitoring, SSH login monitoring, CVE matching against installed packages | E |
-| 20 | Custom dashboards and templates | Missing | Fixed pages | Dashboard builder over the series API; importable templates | F |
-| 21 | App integrations (UniFi, Proxmox, PostgreSQL, Redis, MySQL, Nginx, Caddy, Immich …) | Missing | n/a | A plugin interface plus first-party collectors with encrypted credentials | B/F |
-| 22 | Read-only AI diagnostics | Missing | n/a | Optional, read-only, evidence-cited explanations; no actions without approval | F |
+| 17 | Prometheus / OpenTelemetry | Done (v0.7.0): Prometheus export | Token-protected `/api/metrics/prometheus` | OTLP ingest deferred | E |
+| 18 | eBPF APM and dependency discovery | Partial (v0.7.0) | Service map from `/proc` connection tables (no privileged collector) | eBPF collector deferred (opt-in) | E |
+| 19 | Security monitoring, vulnerabilities, FIM | Partial (v0.7.0) | File integrity monitoring, SSH new-source and brute-force alerts | CVE matching (platform roadmap phase 4) | E |
+| 20 | Custom dashboards and templates | Done (v0.7.0) | Dashboard builder over the series API, private or shared | Importable templates | F |
+| 21 | App integrations | Partial (v0.7.0) | OpenMetrics integration check with encrypted credentials (covers most exporters) | Product-specific collectors | B/F |
+| 22 | Read-only AI diagnostics | Moved | n/a | See PLATFORM_ROADMAP.md module 19 | F |
 
 Already in place and kept unchanged:
 
